@@ -177,6 +177,7 @@ async function refreshLiveData(data) {
   }
   if (cpi) {
     for (const [ccy, reading] of Object.entries(cpi)) {
+      if (!G10[ccy]) continue;
       const country = ensureCurrency(data, ccy);
       country.inflation = reading.value;
       country.macroData.cpi_yoy = reading.value;
@@ -186,6 +187,7 @@ async function refreshLiveData(data) {
   }
   if (unemployment) {
     for (const [ccy, reading] of Object.entries(unemployment)) {
+      if (!G10[ccy]) continue;
       ensureCurrency(data, ccy).macroData.unemployment = reading.value;
       setMeta(data, ccy, 'unemployment', reading);
       updatedIndicators++;
@@ -193,13 +195,14 @@ async function refreshLiveData(data) {
   }
   if (gdp) {
     for (const [ccy, reading] of Object.entries(gdp)) {
+      if (!G10[ccy]) continue;
       ensureCurrency(data, ccy).macroData.gdpGrowth = reading.value;
       setMeta(data, ccy, 'gdp_growth', reading);
       updatedIndicators++;
     }
   }
   for (const [feedName, rows] of [['BIS policy rates', policy], ['OECD headline CPI', cpi], ['OECD unemployment', unemployment], ['OECD real GDP', gdp]]) {
-    if (rows) feedResults[feedName].countriesUpdated = Object.keys(rows).length;
+    if (rows) feedResults[feedName].countriesUpdated = Object.keys(rows).filter(ccy => G10[ccy]).length;
   }
 
   if (fx) {
