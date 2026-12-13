@@ -964,28 +964,34 @@
 
         function renderTopBar() {
             const topBar = document.getElementById('topBar');
-            if (!topBar) {
-                console.error('topBar element not found!');
-                return;
-            }
-            
-            if (!allData || !allData.topStats) {
-                console.warn('Missing topStats data', allData);
-                topBar.innerHTML = '<div style="color: #ff6b6b; font-weight: 700;">⚠️ Data loading...</div>';
-                return;
-            }
-            
-            const stats = allData.topStats;
-            let html = `
-                <div class="stat"><span>DOT</span><span class="stat-value">${stats.dot.value}%</span></div>
-                <div class="stat"><span>Oil</span><span class="stat-value">$${stats.oil.value}</span></div>
-                <div class="stat"><span>Gold</span><span class="stat-value">$${stats.gold.value}</span></div>
-                <div class="stat"><span>DXY</span><span class="stat-value">${stats.dxy.value}</span></div>
-                <div class="stat"><span>VIX</span><span class="stat-value">${stats.vix.value}</span></div>
-                <div class="stat"><span>HY OAS</span><span class="stat-value">${stats.usHY}bp</span></div>
-            `;
-            topBar.innerHTML = html;
-            console.log('renderTopBar complete');
+            if (!topBar) return;
+            const health = allData.liveDataHealth || {};
+            const fx = allData.fxRates || {};
+            const fxRates = fx.rates || {};
+            const feeds = health.feeds || {};
+            const goldFeed = feeds['Twelve Data gold quote'];
+            const gold = goldFeed && goldFeed.status === 'ok' && allData.topStats &&
+                allData.topStats.gold && typeof allData.topStats.gold.value === 'number'
+                ? '$' + Number(allData.topStats.gold.value).toFixed(2) : '—';
+            const fxValue = typeof fxRates.EUR === 'number'
+                ? Number(fxRates.EUR).toFixed(4) + ' EUR per USD' : '—';
+            const coreCount = (health.coreFeedsOk == null ? 0 : health.coreFeedsOk) + '/' +
+                (health.coreFeedsTotal == null ? 5 : health.coreFeedsTotal);
+            const status = String(health.status || 'UNVERIFIED').toUpperCase();
+            const items = [
+                ['CORE FEEDS', coreCount + ' ' + status],
+                ['USD REFERENCE', fxValue + (fx.period ? ' (' + fx.period + ')' : '')],
+                ['GOLD', gold],
+                ['OIL', '— UNVERIFIED'],
+                ['DXY', '— UNVERIFIED'],
+                ['VIX', '— UNVERIFIED'],
+                ['HY OAS', '— UNVERIFIED'],
+                ['DOT', '— UNVERIFIED']
+            ];
+            topBar.innerHTML = items.map(function (item) {
+                return '<div class="stat"><span>' + item[0] + '</span><span class="stat-value">' +
+                    item[1] + '</span></div>';
+            }).join('');
         }
 
         function getMacroScore(data) {
