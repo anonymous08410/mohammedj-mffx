@@ -5,10 +5,11 @@ const OECD_BASE = 'https://sdmx.oecd.org/public/rest/data/';
 const CPI_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/';
 const LFS_FLOW = 'OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/';
 const GDP_FLOW = 'OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1/';
+const FINMARK_FLOW = 'OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/';
 
 const G10 = {
   USD: { name: 'United States', flag: '🇺🇸', bis: ['US'], oecd: ['USA'], cpiFreq: 'M' },
-  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM'], oecd: ['EA'], cpiFreq: 'M' },
+  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM'], oecd: ['EA','EA20'], cpiFreq: 'M' },
   GBP: { name: 'United Kingdom', flag: '🇬🇧', bis: ['GB'], oecd: ['GBR'], cpiFreq: 'M' },
   JPY: { name: 'Japan', flag: '🇯🇵', bis: ['JP'], oecd: ['JPN'], cpiFreq: 'M' },
   CAD: { name: 'Canada', flag: '🇨🇦', bis: ['CA'], oecd: ['CAN'], cpiFreq: 'M' },
@@ -270,7 +271,39 @@ async function fetchOecdGdp() {
   }
   return result;
 }
+async function fetchOecdLongTermYields() {
+  // OECD Financial Market dataset: long-term government bond yields,
+  // monthly average, percent per annum. Long-term rates refer to 10-year
+  // government bonds; this is not a 2-year yield or a real yield.
+  const areas = 'USA+EA+EA20+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
+  const key = areas + '.M.IRLT.PA.....';
+  const url = csvUrl(OECD_BASE + FINMARK_FLOW, key, '2024-01');
+  const rows = parseCsv(await fetchText(url));
+  const aliases = {
+    USD: ['USA'], EUR: ['EA','EA20'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
+    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
+  };
+  const latest = latestByArea(rows, aliases);
+  const result = {};
+  for (const [ccy, row] of Object.entries(latest)) {
+    if (ageDays(row.TIME_PERIOD) > 120) continue;
+    const older = result[ccy];
+    if (older && (parsePeriodDate(older.period)?.getTime() || 0) >=
+        (parsePeriodDate(row.TIME_PERIOD)?.getTime() || 0)) continue;
+    result[ccy] = {
+      value: Number(row.OBS_VALUE),
+      period: row.TIME_PERIOD,
+      frequency: 'Monthly average',
+      source: 'OECD Data Explorer, Financial market — long-term interest rates',
+      sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.STES&df%5Bid%5D=DSD_STES%40DF_FINMARK',
+      definition: 'Long-term government bond yield for 10-year government bonds; monthly average, percent per annum. Nominal yield, not real yield.'
+    };
+  }
+  return result;
+}
+
 module.exports = {
   G10, ensureCurrency, setMeta,
-  fetchBISPolicyRates, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp
+  fetchBISPolicyRates, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
+  fetchOecdLongTermYields
 };
