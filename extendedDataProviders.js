@@ -50,7 +50,7 @@ function addHistory(data, country, key, reading) {
     if (index >= 0) rows[index] = next;
     else rows.push(next);
     rows.sort((a, b) => String(a.period).localeCompare(String(b.period)));
-    data.indicatorHistory[country][key] = rows.slice(-240);
+    data.indicatorHistory[country][key] = rows.slice(-2400);
   }
 }
 
@@ -112,7 +112,7 @@ async function fetchBlsLabour(data) {
     'JTS100000000000000LDL'  // JOLTS layoffs and discharges level, thousands, seasonally adjusted
   ];
   const endYear = new Date().getUTCFullYear();
-  const startYear = endYear - 3;
+  const startYear = endYear - 5;
   const payload = {
     seriesid: seriesIds,
     startyear: String(startYear),
@@ -133,9 +133,9 @@ async function fetchBlsLabour(data) {
   }
 
   const definitions = {
-    LNS14000000: ['unemployment', 'Unemployment rate', '%'],
-    LNS11300000: ['participation_rate', 'Labour-force participation rate', '%'],
-    LNS12300000: ['employment_rate', 'Employment-population ratio', '%'],
+    LNS14000000: ['us_unemployment_cps', 'Unemployment rate (CPS)', '%'],
+    LNS11300000: ['us_participation_cps', 'Labour-force participation rate (CPS)', '%'],
+    LNS12300000: ['us_employment_population_ratio_cps', 'Employment-population ratio (CPS)', '%'],
     CES0000000001: ['nonfarm_payroll_employment', 'Total nonfarm payroll employment', 'thousand jobs'],
     CES0500000003: ['average_hourly_earnings', 'Average hourly earnings, total private', 'USD/hour'],
     CES0500000002: ['average_weekly_hours', 'Average weekly hours, total private', 'hours'],
@@ -171,9 +171,11 @@ async function fetchBlsLabour(data) {
       unit: definition[2], history
     });
     country.labour[definition[0]] = value;
-    if (id === 'LNS14000000') country.macroData.unemployment = value;
-    if (id === 'LNS11300000') country.macroData.participationRate = value;
-    if (id === 'LNS12300000') country.labour.employmentRate = value;
+    // Keep the native U.S. household-survey definitions distinct from
+    // the harmonised OECD G10 comparators to avoid one feed overwriting another.
+    if (id === 'LNS14000000') country.labour.usUnemploymentCps = value;
+    if (id === 'LNS11300000') country.labour.usParticipationCps = value;
+    if (id === 'LNS12300000') country.labour.cpsEmploymentPopulationRatio = value;
     if (id === 'CES0500000003') country.macroData.averageHourlyEarnings = value;
     if (id === 'JTS100000000000000JOL') country.labour.jobOpenings = value;
     if (id === 'JTS100000000000000HIL') country.labour.hires = value;
@@ -242,7 +244,7 @@ async function fetchBlsLabour(data) {
 async function fetchOecdParticipation(data) {
   const flow = 'OECD.SDD.TPS,DSD_LFS@DF_IALFS_LF_WAP_Q,1.0/';
   const key = G10_AREAS + '.LF_WAP.._Z.Y._T.Y15T64..Q';
-  const start = (new Date().getUTCFullYear() - 4) + '-Q1';
+  const start = (new Date().getUTCFullYear() - 5) + '-Q1';
   const url = OECD_BASE + flow + key + '?startPeriod=' + encodeURIComponent(start) +
     '&dimensionAtObservation=AllDimensions&format=csvfile';
   const response = await fetch(url, { headers: { Accept: 'text/csv' } });
