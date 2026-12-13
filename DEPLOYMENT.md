@@ -99,7 +99,7 @@ A frontend commit does not deploy or restart the backend unless the backend host
 | Data | Source | Definition |
 |---|---|---|
 | Policy rates | BIS Central Bank Policy Rates | Main policy instrument; BIS uses the middle of a target band where applicable unless instructed otherwise |
-| CPI | OECD Consumer Price Indices | Headline year-over-year CPI; AU/NZ quarterly |
+| Inflation | OECD national CPI and OECD/Eurostat HICP | Euro-area HICP; national headline CPI elsewhere; AU/NZ quarterly |
 | Unemployment | OECD Monthly Unemployment Rates | Monthly, age 15+, both sexes, seasonally adjusted |
 | GDP | OECD Quarterly National Accounts | Real GDP year-over-year (GY) |
 | 10-year yields | OECD Financial Market | Monthly average of 10-year government bond yields |
