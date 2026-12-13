@@ -1,0 +1,242 @@
+'use strict';
+
+const BIS_POLICY_BASE = 'https://stats.bis.org/api/v1/data/WS_CBPOL/.?startPeriod=';
+const OECD_BASE = 'https://sdmx.oecd.org/public/rest/data/';
+const CPI_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/';
+const LFS_FLOW = 'OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/';
+const GDP_FLOW = 'OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1/';
+
+const G10 = {
+  USD: { name: 'United States', flag: '🇺🇸', bis: ['US'], oecd: 'USA', cpiFreq: 'M' },
+  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM', 'EA', 'EA20'], oecd: 'EA20', cpiFreq: 'M' },
+  GBP: { name: 'United Kingdom', flag: '🇬🇧', bis: ['GB'], oecd: 'GBR', cpiFreq: 'M' },
+  JPY: { name: 'Japan', flag: '🇯🇵', bis: ['JP'], oecd: 'JPN', cpiFreq: 'M' },
+  CAD: { name: 'Canada', flag: '🇨🇦', bis: ['CA'], oecd: 'CAN', cpiFreq: 'M' },
+  AUD: { name: 'Australia', flag: '🇦🇺', bis: ['AU'], oecd: 'AUS', cpiFreq: 'Q' },
+  NZD: { name: 'New Zealand', flag: '🇳🇿', bis: ['NZ'], oecd: 'NZL', cpiFreq: 'Q' },
+  CHF: { name: 'Switzerland', flag: '🇨🇭', bis: ['CH'], oecd: 'CHE', cpiFreq: 'M' },
+  SEK: { name: 'Sweden', flag: '🇸🇪', bis: ['SE'], oecd: 'SWE', cpiFreq: 'M' },
+  NOK: { name: 'Norway', flag: '🇳🇴', bis: ['NO'], oecd: 'NOR', cpiFreq: 'M' }
+};
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n') {
+      row.push(cell.replace(/\r$/, ''));
+      if (row.some(v => v !== '')) rows.push(row);
+      row = []; cell = '';
+    } else cell += ch;
+  }
+  if (cell.length || row.length) {
+    row.push(cell.replace(/\r$/, ''));
+    if (row.some(v => v !== '')) rows.push(row);
+  }
+  if (rows.length < 2) return [];
+  const headers = rows[0].map(h => h.trim().replace(/^\ufeff/, '').toUpperCase());
+  return rows.slice(1).map(values => {
+    const item = {};
+    headers.forEach((header, index) => { item[header] = (values[index] || '').trim(); });
+    return item;
+  });
+}
+
+async function fetchText(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'Accept': 'text/csv, text/plain;q=0.9, */*;q=0.8',
+        'User-Agent': 'G10-Macro-Dashboard/2.0'
+      }
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status + ' from ' + new URL(url).hostname);
+    return await response.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parsePeriodDate(period) {
+  if (!period) return null;
+  const quarter = String(period).match(/^(\d{4})-Q([1-4])$/i);
+  if (quarter) return new Date(Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1) * 3, 1));
+  const month = String(period).match(/^(\d{4})-(\d{2})$/);
+  if (month) return new Date(Date.UTC(Number(month[1]), Number(month[2]) - 1, 1));
+  const date = new Date(period);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function ageDays(period) {
+  const date = parsePeriodDate(period);
+  return date ? Math.max(0, (Date.now() - date.getTime()) / 86400000) : Infinity;
+}
+
+function latestByArea(rows, aliases) {
+  const candidates = rows.filter(r => r.REF_AREA && r.TIME_PERIOD && Number.isFinite(Number(r.OBS_VALUE)));
+  const result = {};
+  for (const [ccy, areaAliases] of Object.entries(aliases)) {
+    const matches = candidates.filter(r => areaAliases.includes(r.REF_AREA));
+    matches.sort((a, b) => (parsePeriodDate(b.TIME_PERIOD)?.getTime() || 0) - (parsePeriodDate(a.TIME_PERIOD)?.getTime() || 0));
+    if (matches.length) result[ccy] = matches[0];
+  }
+  return result;
+}
+
+function ensureCurrency(data, ccy) {
+  if (!data.g10Data) data.g10Data = {};
+  if (!data.g10Data[ccy]) {
+    const meta = G10[ccy];
+    data.g10Data[ccy] = {
+      name: meta.name, flag: meta.flag, rate: null, inflation: null,
+      macroData: {
+        cpi_yoy: null, unemployment: null, gdpGrowth: null,
+        coreInflation: null, ppi_yoy: null, wageGrowth: null,
+        participationRate: null, manufacturingPmi: null,
+        servicesPmi: null, compositePmi: null
+      }
+    };
+  }
+  data.g10Data[ccy].macroData = data.g10Data[ccy].macroData || {};
+  return data.g10Data[ccy];
+}
+
+function setMeta(data, ccy, key, fields) {
+  data.indicatorMeta = data.indicatorMeta || {};
+  data.indicatorMeta[ccy] = data.indicatorMeta[ccy] || {};
+  data.indicatorMeta[ccy][key] = Object.assign({}, fields, {
+    retrievedAt: new Date().toISOString(),
+    status: 'live'
+  });
+  data.liveFields = data.liveFields || {};
+  data.liveFields[ccy + '.' + key] = data.indicatorMeta[ccy][key].retrievedAt;
+}
+
+function csvUrl(base, key, startPeriod) {
+  return base + key + '?startPeriod=' + encodeURIComponent(startPeriod) +
+    '&dimensionAtObservation=AllDimensions&format=csvfile';
+}
+
+async function fetchBISPolicyRates() {
+  const since = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
+  const url = BIS_POLICY_BASE + since + '&format=csvfile';
+  const rows = parseCsv(await fetchText(url));
+  const result = {};
+  for (const [ccy, config] of Object.entries(G10)) {
+    let matches = rows.filter(r => config.bis.includes(r.REF_AREA) && Number.isFinite(Number(r.OBS_VALUE)));
+    if (!matches.length && ccy === 'EUR') {
+      matches = rows.filter(r => ['XM', 'EA', 'EA20'].includes(r.REF_AREA) && Number.isFinite(Number(r.OBS_VALUE)));
+    }
+    if (!matches.length) continue;
+    const daily = matches.filter(r => String(r.FREQ).toUpperCase().startsWith('D'));
+    if (daily.length) matches = daily;
+    matches.sort((a, b) => (parsePeriodDate(b.TIME_PERIOD)?.getTime() || 0) - (parsePeriodDate(a.TIME_PERIOD)?.getTime() || 0));
+    const row = matches[0];
+    if (ageDays(row.TIME_PERIOD) > 20) continue;
+    const multiplier = Number(row.UNIT_MULT || 0);
+    const value = Number(row.OBS_VALUE) * (10 ** (Number.isFinite(multiplier) ? multiplier : 0));
+    if (!Number.isFinite(value)) continue;
+    result[ccy] = {
+      value, period: row.TIME_PERIOD, frequency: row.FREQ || 'Daily/monthly as supplied by BIS',
+      refArea: row.REF_AREA, title: row.TITLE || config.name + ' policy rate',
+      source: 'Bank for International Settlements (BIS), Central bank policy rates',
+      sourceUrl: 'https://data.bis.org/topics/CBPOL',
+      note: 'BIS-selected main policy rate. For target corridors, BIS publishes its selected representative rate, normally the midpoint.'
+    };
+  }
+  return result;
+}
+
+async function fetchOecdCpi() {
+  const monthlyAreas = ['USA', 'EA20', 'GBR', 'JPN', 'CAN', 'CHE', 'SWE', 'NOR'].join('+');
+  const quarterlyAreas = ['AUS', 'NZL'].join('+');
+  const jobs = [
+    {
+      key: monthlyAreas + '.M.N.CPI.PA._T.N.GY', start: '2024-01',
+      refs: { USD: 'USA', EUR: 'EA20', GBP: 'GBR', JPY: 'JPN', CAD: 'CAN', CHF: 'CHE', SEK: 'SWE', NOK: 'NOR' },
+      maxAge: 120, frequency: 'Monthly'
+    },
+    {
+      key: quarterlyAreas + '.Q.N.CPI.PA._T.N.GY', start: '2024-Q1',
+      refs: { AUD: 'AUS', NZD: 'NZL' }, maxAge: 190, frequency: 'Quarterly'
+    }
+  ];
+  const fetched = await Promise.all(jobs.map(async job => ({
+    job,
+    rows: parseCsv(await fetchText(csvUrl(OECD_BASE + CPI_FLOW, job.key, job.start)))
+  })));
+  const output = {};
+  for (const item of fetched) {
+    const aliases = Object.fromEntries(Object.entries(item.job.refs).map(([ccy, area]) => [ccy, [area]]));
+    const latest = latestByArea(item.rows, aliases);
+    for (const [ccy, row] of Object.entries(latest)) {
+      if (ageDays(row.TIME_PERIOD) > item.job.maxAge) continue;
+      output[ccy] = {
+        value: Number(row.OBS_VALUE), period: row.TIME_PERIOD,
+        frequency: item.job.frequency,
+        source: 'OECD Data Explorer, Consumer price indices (CPIs, HICPs), COICOP 1999',
+        sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_ALL',
+        definition: 'Headline CPI, total expenditure, year-over-year growth; national methodology. Australia and New Zealand are quarterly.'
+      };
+    }
+  }
+  return output;
+}
+
+async function fetchOecdUnemployment() {
+  const areas = Object.values(G10).map(item => item.oecd).join('+');
+  const key = areas + '..._Z.Y._T.Y_GE15..M';
+  const url = csvUrl(OECD_BASE + LFS_FLOW, key, '2024-01');
+  const rows = parseCsv(await fetchText(url));
+  const aliases = Object.fromEntries(Object.entries(G10).map(([ccy, config]) => [ccy, [config.oecd]]));
+  const latest = latestByArea(rows, aliases);
+  const result = {};
+  for (const [ccy, row] of Object.entries(latest)) {
+    if (ageDays(row.TIME_PERIOD) > 120) continue;
+    result[ccy] = {
+      value: Number(row.OBS_VALUE), period: row.TIME_PERIOD, frequency: 'Monthly',
+      source: 'OECD Data Explorer, Monthly unemployment rates',
+      sourceUrl: 'https://data-explorer.oecd.org/s/2ai',
+      definition: 'Unemployment rate, 15+, both sexes, seasonally adjusted; OECD harmonised definition.'
+    };
+  }
+  return result;
+}
+
+async function fetchOecdGdp() {
+  // This OECD query selects total GDP and year-over-year growth (GY), not
+  // annualised quarter-on-quarter growth (G1).
+  const key = 'Q.....B1GQ......GY.';
+  const url = csvUrl(OECD_BASE + GDP_FLOW, key, '2023-Q1');
+  const rows = parseCsv(await fetchText(url));
+  const aliases = Object.fromEntries(Object.entries(G10).map(([ccy, config]) => [ccy, [config.oecd]]));
+  const latest = latestByArea(rows, aliases);
+  const result = {};
+  for (const [ccy, row] of Object.entries(latest)) {
+    if (ageDays(row.TIME_PERIOD) > 210) continue;
+    result[ccy] = {
+      value: Number(row.OBS_VALUE), period: row.TIME_PERIOD, frequency: 'Quarterly',
+      source: 'OECD Data Explorer, Quarterly real GDP growth',
+      sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.NAD&df%5Bid%5D=DSD_NAMAIN1%40DF_QNA_EXPENDITURE_GROWTH_OECD',
+      definition: 'Real GDP growth, same quarter a year earlier (GY); not annualised quarter-on-quarter growth.'
+    };
+  }
+  return result;
+}
+
+module.exports = {
+  G10, ensureCurrency, setMeta,
+  fetchBISPolicyRates, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp
+};
