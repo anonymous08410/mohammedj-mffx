@@ -10,7 +10,7 @@ const FINMARK_FLOW = 'OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/';
 
 const G10 = {
   USD: { name: 'United States', flag: '🇺🇸', bis: ['US'], oecd: ['USA'], cpiFreq: 'M' },
-  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM'], oecd: ['EA','EA20'], cpiFreq: 'M' },
+  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM'], oecd: ['EA'], cpiFreq: 'M' },
   GBP: { name: 'United Kingdom', flag: '🇬🇧', bis: ['GB'], oecd: ['GBR'], cpiFreq: 'M' },
   JPY: { name: 'Japan', flag: '🇯🇵', bis: ['JP'], oecd: ['JPN'], cpiFreq: 'M' },
   CAD: { name: 'Canada', flag: '🇨🇦', bis: ['CA'], oecd: ['CAN'], cpiFreq: 'M' },
