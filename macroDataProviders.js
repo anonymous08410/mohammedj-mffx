@@ -136,22 +136,28 @@ function ensureCurrency(data, ccy) {
 function setMeta(data, ccy, key, fields) {
   data.indicatorMeta = data.indicatorMeta || {};
   data.indicatorMeta[ccy] = data.indicatorMeta[ccy] || {};
-  const meta = data.indicatorMeta[ccy][key] = Object.assign({}, fields, {
-    retrievedAt: new Date().toISOString(),
-    status: 'live'
-  });
+  const values = Object.assign({}, fields || {});
+  const historyRows = Array.isArray(values.history) ? values.history : [];
+  delete values.history;
+  const retrievedAt = new Date().toISOString();
+  const meta = data.indicatorMeta[ccy][key] = Object.assign({}, values, { retrievedAt, status: 'live' });
   data.liveFields = data.liveFields || {};
-  data.liveFields[ccy + '.' + key] = meta.retrievedAt;
+  data.liveFields[ccy + '.' + key] = retrievedAt;
 
-  // Keep observation history by source period, never by polling timestamp.
-  if (meta.period && Number.isFinite(Number(meta.value))) {
+  // Keep actual observations by source period rather than inventing a value for each polling run.
+  const points = historyRows.length ? historyRows : (meta.period && Number.isFinite(Number(meta.value))
+    ? [{period:meta.period,value:Number(meta.value)}] : []);
+  if (points.length) {
     data.indicatorHistory = data.indicatorHistory || {};
     data.indicatorHistory[ccy] = data.indicatorHistory[ccy] || {};
     const history = data.indicatorHistory[ccy][key] || [];
-    const point = { period: meta.period, value: Number(meta.value), source: meta.source, retrievedAt: meta.retrievedAt };
-    const index = history.findIndex(item => item.period === point.period);
-    if (index >= 0) history[index] = point;
-    else history.push(point);
+    points.forEach(function (row) {
+      if (!row || !row.period || !Number.isFinite(Number(row.value))) return;
+      const point = { period: String(row.period), value: Number(row.value), source: meta.source, retrievedAt };
+      const index = history.findIndex(item => item.period === point.period);
+      if (index >= 0) history[index] = point;
+      else history.push(point);
+    });
     history.sort((a, b) => String(a.period).localeCompare(String(b.period)));
     data.indicatorHistory[ccy][key] = history.slice(-240);
   }
@@ -163,7 +169,7 @@ function csvUrl(base, key, startPeriod) {
 }
 
 async function fetchBISPolicyRates() {
-  const since = new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10);
+  const since = new Date(Date.now() - 5 * 365 * 86400000).toISOString().slice(0, 10);
   const url = BIS_POLICY_BASE + since + '&format=csvfile';
   const rows = parseCsv(await fetchText(url));
   const result = {};
@@ -185,8 +191,14 @@ async function fetchBISPolicyRates() {
     const multiplier = Number(row.UNIT_MULT || 0);
     const value = Number(row.OBS_VALUE) * (10 ** (Number.isFinite(multiplier) ? multiplier : 0));
     if (!Number.isFinite(value)) continue;
+    const historyRows = (monthly.length ? monthly : daily.length ? daily : matches).slice().sort((a,b) =>
+      (parsePeriodDate(a.TIME_PERIOD)?.getTime() || 0) - (parsePeriodDate(b.TIME_PERIOD)?.getTime() || 0)
+    ).map(item => ({
+      period: item.TIME_PERIOD,
+      value: Number(item.OBS_VALUE) * (10 ** (Number(item.UNIT_MULT || 0)))
+    })).filter(item => item.period && Number.isFinite(item.value));
     result[ccy] = {
-      value, period: row.TIME_PERIOD, frequency: row.FREQ || 'Daily/monthly as supplied by BIS',
+      value, period: row.TIME_PERIOD, frequency: row.FREQ || 'Daily/monthly as supplied by BIS', history: historyRows,
       refArea: row.REF_AREA, title: row.TITLE || config.name + ' policy rate',
       source: 'Bank for International Settlements (BIS), Central bank policy rates',
       sourceUrl: 'https://data.bis.org/topics/CBPOL',
@@ -232,7 +244,9 @@ async function fetchOecdCpi() {
         frequency: item.job.frequency,
         source: 'OECD Data Explorer, Consumer price indices (national CPI)',
         sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_ALL',
-        definition: item.job.definition
+        definition: item.job.definition,
+        history: item.rows.filter(r => item.job.refs[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+          Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
       };
     }
   }
@@ -251,7 +265,9 @@ async function fetchOecdCpi() {
       frequency: 'Monthly',
       source: 'OECD Data Explorer / Eurostat, Euro area Harmonised Index of Consumer Prices (HICP)',
       sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_HICP',
-      definition: 'Euro area HICP, all-items, year-over-year growth; harmonised measure used for ECB price-stability analysis.'
+      definition: 'Euro area HICP, all-items, year-over-year growth; harmonised measure used for ECB price-stability analysis.',
+      history: hicpRows.filter(r => r.REF_AREA === 'EA' && r.TIME_PERIOD &&
+        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
     };
   }
   return output;
@@ -276,7 +292,9 @@ async function fetchOecdUnemployment() {
       frequency: 'Monthly',
       source: 'OECD Data Explorer, Monthly unemployment rates',
       sourceUrl: 'https://data-explorer.oecd.org/s/2ai',
-      definition: 'Unemployment rate, 15+, both sexes, seasonally adjusted; OECD harmonised definition.'
+      definition: 'Unemployment rate, 15+, both sexes, seasonally adjusted; OECD harmonised definition.',
+      history: rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
     };
   }
   return result;
@@ -303,7 +321,9 @@ async function fetchOecdGdp() {
       frequency: 'Quarterly',
       source: 'OECD Data Explorer, Quarterly real GDP growth',
       sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.NAD&df%5Bid%5D=DSD_NAMAIN1%40DF_QNA_EXPENDITURE_GROWTH_OECD',
-      definition: 'Real GDP growth, same quarter a year earlier (GY); not annualised quarter-on-quarter growth.'
+      definition: 'Real GDP growth, same quarter a year earlier (GY); not annualised quarter-on-quarter growth.',
+      history: rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
     };
   }
   return result;
@@ -333,7 +353,9 @@ async function fetchOecdLongTermYields() {
       frequency: 'Monthly average',
       source: 'OECD Data Explorer, Financial market — long-term interest rates',
       sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.STES&df%5Bid%5D=DSD_STES%40DF_FINMARK',
-      definition: 'Long-term government bond yield for 10-year government bonds; monthly average, percent per annum. Nominal yield, not real yield.'
+      definition: 'Long-term government bond yield for 10-year government bonds; monthly average, percent per annum. Nominal yield, not real yield.',
+      history: rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
     };
   }
   return result;
