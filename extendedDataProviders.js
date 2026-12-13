@@ -490,13 +490,6 @@ async function fetchFred(data) {
 }
 
 async function fetchCftcCot(data) {
-  const [tffRows, legacyResult] = await Promise.all([
-    getJson('https://publicreporting.cftc.gov/resource/gpe5-46if.json?$limit=5000&$order=report_date_as_yyyy_mm_dd%20DESC', { headers: { Accept: 'application/json' } }),
-    getJson('https://publicreporting.cftc.gov/resource/6dca-aqww.json?$limit=5000&$order=report_date_as_yyyy_mm_dd%20DESC', { headers: { Accept: 'application/json' } })
-      .then(rows => ({ rows, error: null }))
-      .catch(error => ({ rows: [], error: String(error.message || error) }))
-  ]);
-  if (!Array.isArray(tffRows)) throw new Error('CFTC TFF response is not an array');
   const patterns = [
     ['USD','U.S. DOLLAR INDEX'],
     ['EUR','EURO FX'],
@@ -509,6 +502,26 @@ async function fetchCftcCot(data) {
     ['SEK','SWEDISH KRONA'],
     ['NOK','NORWEGIAN KRONE']
   ];
+  // Restrict the Socrata result to the ten currency contracts before paging.
+  // A global latest-5,000-row query can otherwise contain only a few weeks
+  // of Legacy records because that dataset includes hundreds of markets.
+  const soqlWhere = patterns.map(([,pattern]) =>
+    "upper(contract_market_name) like '%" + pattern.replace(/'/g,"''") + "%'"
+  ).join(' OR ');
+  function cotUrl(dataset) {
+    const url = new URL('https://publicreporting.cftc.gov/resource/' + dataset + '.json');
+    url.searchParams.set('$limit','10000');
+    url.searchParams.set('$order','report_date_as_yyyy_mm_dd DESC');
+    url.searchParams.set('$where',soqlWhere);
+    return url.toString();
+  }
+  const [tffRows, legacyResult] = await Promise.all([
+    getJson(cotUrl('gpe5-46if'), { headers: { Accept: 'application/json' } }),
+    getJson(cotUrl('6dca-aqww'), { headers: { Accept: 'application/json' } })
+      .then(rows => ({ rows, error: null }))
+      .catch(error => ({ rows: [], error: String(error.message || error) }))
+  ]);
+  if (!Array.isArray(tffRows)) throw new Error('CFTC TFF response is not an array');
   const contracts = {};
   for (const [currency, pattern] of patterns) {
     const filtered = tffRows.filter(row => String(row.contract_market_name || row.market_and_exchange_names || '').toUpperCase().includes(pattern));
@@ -585,6 +598,8 @@ async function fetchCftcCot(data) {
   }
   if (!updated) throw new Error('No matching G10 currency futures contracts were returned by CFTC TFF');
   const failures = legacyResult.error ? ['Legacy COT: ' + legacyResult.error] : [];
+  if (legacyUpdated < 10) failures.push('Legacy COT returned ' + legacyUpdated + ' / 10 currency contracts.');
+  if (updated < 10) failures.push('CFTC TFF returned ' + updated + ' / 10 currency contracts.');
   return {
     currenciesUpdated: updated, currenciesExpected: 10,
     legacyCurrenciesUpdated: legacyUpdated,
