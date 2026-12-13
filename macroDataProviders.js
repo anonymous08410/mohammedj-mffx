@@ -7,16 +7,16 @@ const LFS_FLOW = 'OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/';
 const GDP_FLOW = 'OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1/';
 
 const G10 = {
-  USD: { name: 'United States', flag: '🇺🇸', bis: ['US'], oecd: 'USA', cpiFreq: 'M' },
-  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM', 'EA', 'EA20'], oecd: 'EA20', cpiFreq: 'M' },
-  GBP: { name: 'United Kingdom', flag: '🇬🇧', bis: ['GB'], oecd: 'GBR', cpiFreq: 'M' },
-  JPY: { name: 'Japan', flag: '🇯🇵', bis: ['JP'], oecd: 'JPN', cpiFreq: 'M' },
-  CAD: { name: 'Canada', flag: '🇨🇦', bis: ['CA'], oecd: 'CAN', cpiFreq: 'M' },
-  AUD: { name: 'Australia', flag: '🇦🇺', bis: ['AU'], oecd: 'AUS', cpiFreq: 'Q' },
-  NZD: { name: 'New Zealand', flag: '🇳🇿', bis: ['NZ'], oecd: 'NZL', cpiFreq: 'Q' },
-  CHF: { name: 'Switzerland', flag: '🇨🇭', bis: ['CH'], oecd: 'CHE', cpiFreq: 'M' },
-  SEK: { name: 'Sweden', flag: '🇸🇪', bis: ['SE'], oecd: 'SWE', cpiFreq: 'M' },
-  NOK: { name: 'Norway', flag: '🇳🇴', bis: ['NO'], oecd: 'NOR', cpiFreq: 'M' }
+  USD: { name: 'United States', flag: '🇺🇸', bis: ['US'], oecd: ['USA'], cpiFreq: 'M' },
+  EUR: { name: 'Euro area', flag: '🇪🇺', bis: ['XM'], oecd: ['EA'], cpiFreq: 'M' },
+  GBP: { name: 'United Kingdom', flag: '🇬🇧', bis: ['GB'], oecd: ['GBR'], cpiFreq: 'M' },
+  JPY: { name: 'Japan', flag: '🇯🇵', bis: ['JP'], oecd: ['JPN'], cpiFreq: 'M' },
+  CAD: { name: 'Canada', flag: '🇨🇦', bis: ['CA'], oecd: ['CAN'], cpiFreq: 'M' },
+  AUD: { name: 'Australia', flag: '🇦🇺', bis: ['AU'], oecd: ['AUS'], cpiFreq: 'Q' },
+  NZD: { name: 'New Zealand', flag: '🇳🇿', bis: ['NZ'], oecd: ['NZL'], cpiFreq: 'Q' },
+  CHF: { name: 'Switzerland', flag: '🇨🇭', bis: ['CH'], oecd: ['CHE'], cpiFreq: 'M' },
+  SEK: { name: 'Sweden', flag: '🇸🇪', bis: ['SE'], oecd: ['SWE'], cpiFreq: 'M' },
+  NOK: { name: 'Norway', flag: '🇳🇴', bis: ['NO'], oecd: ['NOR'], cpiFreq: 'M' }
 };
 
 function parseCsv(text) {
@@ -141,10 +141,14 @@ async function fetchBISPolicyRates() {
     }
     if (!matches.length) continue;
     const daily = matches.filter(r => String(r.FREQ).toUpperCase().startsWith('D'));
-    if (daily.length) matches = daily;
-    matches.sort((a, b) => (parsePeriodDate(b.TIME_PERIOD)?.getTime() || 0) - (parsePeriodDate(a.TIME_PERIOD)?.getTime() || 0));
-    const row = matches[0];
-    if (ageDays(row.TIME_PERIOD) > 20) continue;
+    const monthly = matches.filter(r => String(r.FREQ).toUpperCase().startsWith('M'));
+    const sortLatest = list => list.sort((a, b) =>
+      (parsePeriodDate(b.TIME_PERIOD)?.getTime() || 0) - (parsePeriodDate(a.TIME_PERIOD)?.getTime() || 0));
+    sortLatest(daily);
+    sortLatest(monthly);
+    let row = daily[0] && ageDays(daily[0].TIME_PERIOD) <= 45 ? daily[0] : monthly[0];
+    if (!row) row = matches[0];
+    if (!row || ageDays(row.TIME_PERIOD) > 100) continue;
     const multiplier = Number(row.UNIT_MULT || 0);
     const value = Number(row.OBS_VALUE) * (10 ** (Number.isFinite(multiplier) ? multiplier : 0));
     if (!Number.isFinite(value)) continue;
@@ -160,53 +164,60 @@ async function fetchBISPolicyRates() {
 }
 
 async function fetchOecdCpi() {
-  const monthlyAreas = ['USA', 'EA20', 'GBR', 'JPN', 'CAN', 'CHE', 'SWE', 'NOR'].join('+');
-  const quarterlyAreas = ['AUS', 'NZL'].join('+');
+  // The OECD API documents an unfiltered REF_AREA key followed by frequency,
+  // methodology, measure, unit, expenditure, adjustment and transformation.
+  // This intentionally retrieves all areas then selects the ten economies
+  // by REF_AREA, avoiding Germany-as-a-proxy for the euro area.
   const jobs = [
-    {
-      key: monthlyAreas + '.M.N.CPI.PA._T.N.GY', start: '2024-01',
-      refs: { USD: 'USA', EUR: 'EA20', GBP: 'GBR', JPY: 'JPN', CAD: 'CAN', CHF: 'CHE', SEK: 'SWE', NOK: 'NOR' },
-      maxAge: 120, frequency: 'Monthly'
-    },
-    {
-      key: quarterlyAreas + '.Q.N.CPI.PA._T.N.GY', start: '2024-Q1',
-      refs: { AUD: 'AUS', NZD: 'NZL' }, maxAge: 190, frequency: 'Quarterly'
-    }
+    { key: '.M.N.CPI.PA._T.N.GY', start: '2024-01', frequency: 'Monthly', maxAge: 120 },
+    { key: '.Q.N.CPI.PA._T.N.GY', start: '2024-Q1', frequency: 'Quarterly', maxAge: 190 }
   ];
+  const aliases = {
+    USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
+    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
+  };
   const fetched = await Promise.all(jobs.map(async job => ({
     job,
     rows: parseCsv(await fetchText(csvUrl(OECD_BASE + CPI_FLOW, job.key, job.start)))
   })));
   const output = {};
   for (const item of fetched) {
-    const aliases = Object.fromEntries(Object.entries(item.job.refs).map(([ccy, area]) => [ccy, [area]]));
     const latest = latestByArea(item.rows, aliases);
     for (const [ccy, row] of Object.entries(latest)) {
       if (ageDays(row.TIME_PERIOD) > item.job.maxAge) continue;
+      const old = output[ccy];
+      if (old && (parsePeriodDate(old.period)?.getTime() || 0) >=
+          (parsePeriodDate(row.TIME_PERIOD)?.getTime() || 0)) continue;
       output[ccy] = {
-        value: Number(row.OBS_VALUE), period: row.TIME_PERIOD,
+        value: Number(row.OBS_VALUE),
+        period: row.TIME_PERIOD,
         frequency: item.job.frequency,
         source: 'OECD Data Explorer, Consumer price indices (CPIs, HICPs), COICOP 1999',
         sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_ALL',
-        definition: 'Headline CPI, total expenditure, year-over-year growth; national methodology. Australia and New Zealand are quarterly.'
+        definition: 'Headline CPI, total expenditure, year-over-year growth; national methodology. Australia and New Zealand use quarterly CPI series.'
       };
     }
   }
   return output;
 }
-
 async function fetchOecdUnemployment() {
-  const areas = Object.values(G10).map(item => item.oecd).join('+');
-  const key = areas + '..._Z.Y._T.Y_GE15..M';
+  // OECD's published example query: monthly, seasonally adjusted,
+  // both sexes, age 15+, all reference areas.
+  const key = '..._Z.Y._T.Y_GE15..M';
   const url = csvUrl(OECD_BASE + LFS_FLOW, key, '2024-01');
   const rows = parseCsv(await fetchText(url));
-  const aliases = Object.fromEntries(Object.entries(G10).map(([ccy, config]) => [ccy, [config.oecd]]));
+  const aliases = {
+    USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
+    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
+  };
   const latest = latestByArea(rows, aliases);
   const result = {};
   for (const [ccy, row] of Object.entries(latest)) {
     if (ageDays(row.TIME_PERIOD) > 120) continue;
     result[ccy] = {
-      value: Number(row.OBS_VALUE), period: row.TIME_PERIOD, frequency: 'Monthly',
+      value: Number(row.OBS_VALUE),
+      period: row.TIME_PERIOD,
+      frequency: 'Monthly',
       source: 'OECD Data Explorer, Monthly unemployment rates',
       sourceUrl: 'https://data-explorer.oecd.org/s/2ai',
       definition: 'Unemployment rate, 15+, both sexes, seasonally adjusted; OECD harmonised definition.'
@@ -214,20 +225,26 @@ async function fetchOecdUnemployment() {
   }
   return result;
 }
-
 async function fetchOecdGdp() {
-  // This OECD query selects total GDP and year-over-year growth (GY), not
-  // annualised quarter-on-quarter growth (G1).
-  const key = 'Q.....B1GQ......GY.';
+  // OECD's DSD example places REF_AREA in dimension 3, institutional sector
+  // S1 (total economy), transaction B1GQ (GDP), transformation GY (year-on-year).
+  // GY is deliberately used instead of G1 (quarter-on-quarter).
+  const areas = 'USA+EA+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
+  const key = 'Q..' + areas + '.S1..B1GQ......GY.';
   const url = csvUrl(OECD_BASE + GDP_FLOW, key, '2023-Q1');
   const rows = parseCsv(await fetchText(url));
-  const aliases = Object.fromEntries(Object.entries(G10).map(([ccy, config]) => [ccy, [config.oecd]]));
+  const aliases = {
+    USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
+    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
+  };
   const latest = latestByArea(rows, aliases);
   const result = {};
   for (const [ccy, row] of Object.entries(latest)) {
     if (ageDays(row.TIME_PERIOD) > 210) continue;
     result[ccy] = {
-      value: Number(row.OBS_VALUE), period: row.TIME_PERIOD, frequency: 'Quarterly',
+      value: Number(row.OBS_VALUE),
+      period: row.TIME_PERIOD,
+      frequency: 'Quarterly',
       source: 'OECD Data Explorer, Quarterly real GDP growth',
       sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.NAD&df%5Bid%5D=DSD_NAMAIN1%40DF_QNA_EXPENDITURE_GROWTH_OECD',
       definition: 'Real GDP growth, same quarter a year earlier (GY); not annualised quarter-on-quarter growth.'
@@ -235,7 +252,6 @@ async function fetchOecdGdp() {
   }
   return result;
 }
-
 module.exports = {
   G10, ensureCurrency, setMeta,
   fetchBISPolicyRates, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp
