@@ -95,19 +95,37 @@ function latestByArea(rows, aliases) {
   return result;
 }
 
+function blankTemplate(value) {
+  if (typeof value === 'number') return null;
+  if (Array.isArray(value)) return value.map(blankTemplate);
+  if (value && typeof value === 'object') {
+    const output = {};
+    for (const [key, item] of Object.entries(value)) output[key] = blankTemplate(item);
+    return output;
+  }
+  return null;
+}
+
 function ensureCurrency(data, ccy) {
   if (!data.g10Data) data.g10Data = {};
   if (!data.g10Data[ccy]) {
     const meta = G10[ccy];
-    data.g10Data[ccy] = {
-      name: meta.name, flag: meta.flag, rate: null, inflation: null,
-      macroData: {
-        cpi_yoy: null, unemployment: null, gdpGrowth: null,
-        coreInflation: null, ppi_yoy: null, wageGrowth: null,
-        participationRate: null, manufacturingPmi: null,
-        servicesPmi: null, compositePmi: null
-      }
-    };
+    // Clone the existing country schema so every older dashboard tab can
+    // render, but blank every metric. Never copy another country's values.
+    const template = data.g10Data.CHF || Object.values(data.g10Data)[0] || {};
+    const blank = blankTemplate(template);
+    blank.name = meta.name;
+    blank.flag = meta.flag;
+    blank.rate = null;
+    blank.inflation = null;
+    blank.rateExpectation = null;
+    blank.macroData = Object.assign({}, blank.macroData || {}, {
+      cpi_yoy: null, unemployment: null, gdpGrowth: null,
+      coreInflation: null, ppi_yoy: null, wageGrowth: null,
+      participationRate: null, manufacturingPmi: null,
+      servicesPmi: null, compositePmi: null
+    });
+    data.g10Data[ccy] = blank;
   }
   data.g10Data[ccy].macroData = data.g10Data[ccy].macroData || {};
   return data.g10Data[ccy];
