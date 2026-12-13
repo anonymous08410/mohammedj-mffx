@@ -1,0 +1,708 @@
+(function () {
+  'use strict';
+
+  const API_BASE = window.MACRO_API_BASE || 'https://macro-fundamentals-2.onrender.com';
+  const CODES = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
+  const NAMES = {
+    USD:'United States', EUR:'Euro area', GBP:'United Kingdom', JPY:'Japan',
+    CAD:'Canada', AUD:'Australia', NZD:'New Zealand', CHF:'Switzerland',
+    SEK:'Sweden', NOK:'Norway'
+  };
+  const TABS = [
+    ['dashboard','Overview'], ['inflation','Inflation'], ['labour','Labour'],
+    ['growth','Growth & PMI'], ['rates','Rates & Yields'], ['fx','FX & Positioning'],
+    ['calendar','Economic Calendar'], ['news','News'], ['quality','Data Quality']
+  ];
+  const TIMEFRAMES = [
+    ['1','1M'], ['3','3M'], ['6','6M'], ['12','1Y'], ['60','5Y'], ['240','MAX']
+  ];
+  const PAIR_MAP = {
+    USD:['EUR/USD','GBP/USD','USD/JPY','AUD/USD','USD/CAD','USD/CHF'],
+    EUR:['EUR/USD','EUR/GBP','EUR/JPY','EUR/CHF'],
+    GBP:['GBP/USD','EUR/GBP','GBP/JPY'],
+    JPY:['USD/JPY','EUR/JPY','GBP/JPY','AUD/JPY'],
+    CAD:['USD/CAD','CAD/JPY','CAD/CHF'],
+    AUD:['AUD/USD','AUD/JPY','AUD/NZD'],
+    NZD:['NZD/USD','AUD/NZD','NZD/JPY'],
+    CHF:['USD/CHF','EUR/CHF','CHF/JPY'],
+    SEK:['USD/SEK','EUR/SEK'],
+    NOK:['USD/NOK','EUR/NOK']
+  };
+  let activeTab = 'dashboard';
+  let selectedCurrency = 'USD';
+  let selectedTimezone = 'Asia/Kolkata';
+  let modalState = null;
+  let cachedIndicator = null;
+  let watchlist = loadWatchlist();
+
+  function el(id) { return document.getElementById(id); }
+  function data() { return (typeof allData === 'object' && allData) ? allData : {}; }
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+    });
+  }
+  function getPath(obj, path) {
+    return String(path || '').split('.').reduce(function (value, key) {
+      return value == null ? undefined : value[key];
+    }, obj);
+  }
+  function metaFor(code, key) {
+    return data().indicatorMeta && data().indicatorMeta[code]
+      ? data().indicatorMeta[code][key] || null : null;
+  }
+  function isLive(code, key) {
+    const meta = metaFor(code, key);
+    return !!meta && String(meta.status).toLowerCase() === 'live';
+  }
+  function liveValue(code, key, path) {
+    if (!isLive(code, key)) return null;
+    const value = getPath(data().g10Data && data().g10Data[code], path);
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  }
+  function fmt(value, digits) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return value.toLocaleString(undefined, {maximumFractionDigits:digits == null ? 2 : digits});
+  }
+  function statusTag(status) {
+    const s = String(status || 'unverified').toLowerCase();
+    const label = s === 'live' || s === 'ok' ? 'LIVE' : s.toUpperCase().replace(/_/g,' ');
+    return '<span class="ma-status ma-' + esc(s) + '">' + esc(label) + '</span>';
+  }
+  function sourceBlock(meta) {
+    if (!meta) return '<small class="ma-muted">No verified source attached.</small>';
+    const link = meta.sourceUrl && /^https?:\/\//i.test(meta.sourceUrl)
+      ? '<a class="ma-link" href="' + esc(meta.sourceUrl) + '" target="_blank" rel="noopener noreferrer">Source</a>' : '';
+    return '<small class="ma-muted">' + esc(meta.period || 'Period unavailable') + ' · ' +
+      esc(meta.source || meta.reason || 'Source unavailable') + (link ? ' · ' + link : '') + '</small>';
+  }
+  function metricButton(code, key, label, path, unit) {
+    const value = liveValue(code, key, path);
+    const meta = metaFor(code,key);
+    const button = '<button class="ma-metric" ' + (value === null ? 'disabled' : '') +
+      ' onclick="openMacroIndicator(\'' + esc(code) + '\',\'' + esc(key) + '\')">' +
+      '<strong>' + (value === null ? '—' : esc(fmt(value) + (unit || ''))) + '</strong>' +
+      '<span>' + esc(label) + '</span></button>';
+    return '<div class="ma-metric-wrap">' + button + '<div>' +
+      statusTag(meta ? meta.status : 'unverified') + sourceBlock(meta) + '</div></div>';
+  }
+  function metricCell(code, key, path, unit) {
+    const value = liveValue(code,key,path);
+    return value === null ? '<span class="ma-muted">—</span>' :
+      '<button class="ma-table-metric" onclick="openMacroIndicator(\'' + esc(code) + '\',\'' + esc(key) + '\')">' +
+      esc(fmt(value) + (unit || '')) + '</button>';
+  }
+  function countrySelect() {
+    return '<select class="ma-select" id="maCountrySelect" aria-label="Select country">' +
+      CODES.map(c => '<option value="' + c + '"' + (c === selectedCurrency ? ' selected' : '') + '>' +
+      c + ' · ' + esc(NAMES[c]) + '</option>').join('') + '</select>';
+  }
+  function liveCount() {
+    let total = 0;
+    CODES.forEach(code => {
+      Object.values((data().indicatorMeta && data().indicatorMeta[code]) || {}).forEach(meta => {
+        if (meta && meta.status === 'live') total++;
+      });
+    });
+    return total;
+  }
+  function feedEntries() {
+    const health = data().liveDataHealth || {};
+    const extended = data().extendedDataHealth || {};
+    return Object.assign({}, health.feeds || {}, extended.feeds || {});
+  }
+  function feedStatusText() {
+    const health = data().liveDataHealth || {};
+    return String(health.status || 'unverified').toUpperCase();
+  }
+  function quoteList() {
+    const market = data().marketData || {};
+    return market.quotes || {};
+  }
+  function currentQuotes() {
+    return Object.entries(quoteList()).filter(([,q]) => q && typeof q.price === 'number');
+  }
+  function shell() {
+    const oldTop = document.querySelector('#dashboardContainer > .top-bar');
+    const oldTabs = document.querySelector('#dashboardContainer > .tabs');
+    if (oldTop) oldTop.style.display = 'none';
+    if (oldTabs) oldTabs.style.display = 'none';
+    document.querySelectorAll('#dashboardContainer > .content').forEach(node => node.style.display = 'none');
+    const host = el('dashboardContainer');
+    if (!host || el('macroApp')) return;
+    const app = document.createElement('div');
+    app.id = 'macroApp';
+    app.className = 'macro-app';
+    app.innerHTML = '<header class="ma-header"><div><div class="ma-brand">G10 <span>MACRO INTELLIGENCE</span></div>' +
+      '<div class="ma-subtitle">A source-verified macro research terminal</div></div>' +
+      '<div class="ma-header-right"><span id="maRefreshStatus" class="ma-live-pill">Checking data…</span>' +
+      '<span class="ma-refresh-time" id="maRefreshTime">—</span></div></header>' +
+      '<nav class="ma-nav" id="maNav" aria-label="Main dashboard navigation"></nav>' +
+      '<div class="ma-toolbar"><div class="ma-toolbar-left" id="maTabDescription"></div>' +
+      '<div class="ma-toolbar-right"><label for="maTimezone">Calendar timezone</label>' +
+      '<select id="maTimezone" class="ma-select"><option value="Asia/Kolkata">India · IST</option>' +
+      '<option value="UTC">UTC</option><option value="America/New_York">New York</option>' +
+      '<option value="Europe/London">London</option><option value="Europe/Zurich">Zurich</option>' +
+      '<option value="Asia/Tokyo">Tokyo</option><option value="Australia/Sydney">Sydney</option></select></div></div>' +
+      '<main class="ma-main" id="maMain"></main>' +
+      '<footer class="ma-footer">Research dashboard · Observations update on each provider release, not at the polling interval · ' +
+      'Not an execution platform or investment advice</footer>' +
+      '<div class="macro-modal" id="maModal" role="dialog" aria-modal="true" aria-labelledby="maModalTitle">' +
+      '<div class="macro-modal-card"><div class="macro-modal-head"><div><h2 id="maModalTitle">Indicator details</h2>' +
+      '<div id="maModalSubtitle" class="ma-muted"></div></div><button class="macro-modal-close" onclick="closeMacroModal()">Close ✕</button></div>' +
+      '<div id="maModalBody"></div></div></div></div>';
+    host.appendChild(app);
+    const nav = el('maNav');
+    nav.innerHTML = TABS.map((tab,i) => '<button class="ma-tab' + (i === 0 ? ' active' : '') +
+      '" data-tab="' + tab[0] + '" onclick="switchMacroTab(\'' + tab[0] + '\')">' + esc(tab[1]) + '</button>').join('');
+    const tz = el('maTimezone');
+    tz.value = selectedTimezone;
+    tz.addEventListener('change', function(){ selectedTimezone = tz.value; renderCurrentTab(); });
+    const country = el('maCountrySelect');
+    if (country) country.addEventListener('change', function(){ selectedCurrency = country.value; renderCurrentTab(); });
+  }
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.ma-tab').forEach(button => button.classList.toggle('active', button.dataset.tab === tab));
+    renderCurrentTab();
+  }
+  function panelTitle(title, note) {
+    return '<div class="ma-panel-heading"><div><h2>' + esc(title) + '</h2>' +
+      (note ? '<p>' + esc(note) + '</p>' : '') + '</div></div>';
+  }
+  function kpi(label, value, note) {
+    return '<div class="ma-kpi"><small>' + esc(label) + '</small><strong>' + esc(value) + '</strong>' +
+      (note ? '<span>' + esc(note) + '</span>' : '') + '</div>';
+  }
+  function card(title, body, extra) {
+    return '<section class="ma-card ' + (extra || '') + '"><h3>' + esc(title) + '</h3>' + body + '</section>';
+  }
+  function renderDashboard() {
+    const health = data().liveDataHealth || {};
+    const feeds = feedEntries();
+    const q = currentQuotes();
+    const liveFeeds = Object.values(feeds).filter(f => f && (f.status === 'ok' || f.status === 'healthy')).length;
+    let html = '<div class="ma-kpi-grid">' +
+      kpi('Core feed health', feedStatusText(), (health.coreFeedsOk || 0) + ' / ' + (health.coreFeedsTotal || 5) + ' core feeds complete') +
+      kpi('Verified indicator values', String(liveCount()), 'Across the G10') +
+      kpi('Market quotes received', String(q.length), 'Requires configured market-data access') +
+      kpi('Last data refresh', health.lastRun ? new Date(health.lastRun).toLocaleString() : 'Not received', 'Source observations carry their own dates') +
+      '</div>';
+    html += panelTitle('Daily macro briefing', 'Rule-based summary from verified observations; no unsupported currency ranking is generated.');
+    const messages = [];
+    if (health.status === 'healthy') messages.push('All core feeds currently report complete coverage. Check each indicator’s observation period because official releases are not real-time.');
+    else if (health.status === 'partial') messages.push('Core coverage is partial. Some country or indicator readings are missing or stale; review Data Quality before drawing cross-country conclusions.');
+    else messages.push('Core data health is not confirmed. Figures without LIVE labels are withheld from this terminal.');
+    const strongest = q.filter(([symbol]) => /^(EUR|GBP|AUD|NZD)\/USD$/.test(symbol) || /^USD\/(JPY|CHF|CAD|SEK|NOK)$/.test(symbol));
+    if (strongest.length) messages.push('Market quote feed has returned ' + strongest.length + ' G10 USD-pair quotes. Relative strength is shown only where a dated quote and change are present in FX & Positioning.');
+    else messages.push('No verified broad G10 spot-quote set is available yet; the terminal will not guess the strongest or weakest currency.');
+    if (data().centralBankAnalysisHealth && data().centralBankAnalysisHealth.status) {
+      messages.push('Central-bank statement analysis status: ' + data().centralBankAnalysisHealth.status + '. Open Rates & Yields for available source-linked notes.');
+    }
+    html += '<div class="ma-brief-grid">' + messages.map((message,i) =>
+      '<div class="ma-brief"><span class="ma-brief-num">0' + (i+1) + '</span><p>' + esc(message) + '</p></div>').join('') + '</div>';
+
+    html += panelTitle('G10 macro snapshot', 'Only indicators with verified source metadata are displayed as numbers. Select an indicator for its explainer and history.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Economy</th><th>Policy rate</th><th>Headline CPI / HICP</th><th>Real GDP YoY</th><th>Unemployment</th><th>10Y yield</th></tr></thead><tbody>';
+    CODES.forEach(code => {
+      html += '<tr><td><strong>' + code + '</strong><small>' + esc(NAMES[code]) + '</small></td>' +
+        '<td>' + metricCell(code,'policy_rate','rate','%') + '</td>' +
+        '<td>' + metricCell(code,'cpi_yoy','macroData.cpi_yoy','%') + '</td>' +
+        '<td>' + metricCell(code,'gdp_growth','macroData.gdpGrowth','%') + '</td>' +
+        '<td>' + metricCell(code,'unemployment','macroData.unemployment','%') + '</td>' +
+        '<td>' + metricCell(code,'yield_10y','yieldCurve.10Y','%') + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+
+    html += panelTitle('Global macro regime monitor', 'Indicative rules-based classification from verified CPI and real-GDP observations. Not a forecast.');
+    html += '<div class="ma-grid">';
+    CODES.forEach(code => {
+      const cpi = liveValue(code,'cpi_yoy','macroData.cpi_yoy');
+      const gdp = liveValue(code,'gdp_growth','macroData.gdpGrowth');
+      const hCpi = (data().indicatorHistory && data().indicatorHistory[code] && data().indicatorHistory[code].cpi_yoy) || [];
+      const hGdp = (data().indicatorHistory && data().indicatorHistory[code] && data().indicatorHistory[code].gdp_growth) || [];
+      if (cpi === null || gdp === null) {
+        html += '<div class="ma-card"><h3>' + code + ' · ' + esc(NAMES[code]) + '</h3><div class="ma-muted">Insufficient verified inflation and GDP data to classify.</div></div>';
+        return;
+      }
+      const cpiRising = hCpi.length > 1 ? cpi > hCpi[hCpi.length-2].value : null;
+      const gdpImproving = hGdp.length > 1 ? gdp > hGdp[hGdp.length-2].value : null;
+      const inflationHigh = cpi > 2;
+      const growthStrong = gdp > 1;
+      let regime = 'Mixed / transition';
+      if (growthStrong && inflationHigh && cpiRising === true) regime = 'Reflationary pressure';
+      else if (!growthStrong && inflationHigh && cpiRising === true) regime = 'Stagflation risk';
+      else if (growthStrong && !inflationHigh) regime = 'Goldilocks-like';
+      else if (!growthStrong && !inflationHigh) regime = 'Disinflation / weak growth';
+      html += '<div class="ma-card"><h3>' + code + ' · ' + esc(NAMES[code]) + '</h3>' +
+        '<div class="ma-regime">' + esc(regime) + '</div><div class="ma-two-values"><span>CPI ' + fmt(cpi) + '%</span><span>GDP ' + fmt(gdp) + '%</span></div>' +
+        '<p class="ma-note">CPI ' + (cpiRising === null ? 'trend not yet available' : cpiRising ? 'above prior observation' : 'not above prior observation') +
+        '; GDP ' + (gdpImproving === null ? 'trend not yet available' : gdpImproving ? 'above prior observation' : 'not above prior observation') + '.</p></div>';
+    });
+    html += '</div>';
+    html += panelTitle('Intermarket monitor', 'Live market quotes appear only when the market-data feed is configured and has returned a valid quote.');
+    html += '<div class="ma-kpi-grid ma-market-grid">';
+    const quoteMap = quoteList();
+    [['DXY','US Dollar Index'],['VIX','VIX'],['SPX','S&P 500'],['WTI','WTI crude'],['XAU/USD','Gold']].forEach(([symbol,label]) => {
+      const quote = quoteMap[symbol];
+      html += kpi(label, quote && typeof quote.price === 'number' ? fmt(quote.price, 3) : '—',
+        quote ? (quote.percentChange == null ? 'Source: Twelve Data' : fmt(quote.percentChange,2) + '% daily change · Twelve Data') : 'No verified quote');
+    });
+    html += '</div>';
+    return html;
+  }
+  function renderInflation() {
+    let html = panelTitle('Inflation monitor', 'Euro-area inflation uses HICP. Other G10 economies use national headline CPI. US PCE is shown separately.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Economy</th><th>Headline CPI / HICP YoY</th><th>Core CPI</th><th>PPI YoY</th></tr></thead><tbody>';
+    CODES.forEach(code => {
+      html += '<tr><td><strong>' + code + '</strong><small>' + esc(NAMES[code]) + '</small></td>' +
+        '<td>' + metricCell(code,'cpi_yoy','macroData.cpi_yoy','%') + '</td>' +
+        '<td>' + metricCell(code,'core_inflation','macroData.coreInflation','%') + '</td>' +
+        '<td>' + metricCell(code,'ppi_yoy','macroData.ppi_yoy','%') + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    const usd = data().g10Data && data().g10Data.USD || {};
+    html += panelTitle('United States · PCE inflation', 'BEA Personal Consumption Expenditures price index. PCE is not a substitute for CPI.');
+    html += '<div class="ma-grid">' +
+      '<div class="ma-card"><h3>Headline PCE</h3>' + metricButton('USD','pce_yoy','PCE year over year','macroData.pce_yoy','%') +
+      metricButton('USD','pce_mom','PCE month over month','macroData.pce_mom','%') + '</div>' +
+      '<div class="ma-card"><h3>Core PCE</h3>' + metricButton('USD','core_pce_yoy','Core PCE year over year','macroData.core_pce_yoy','%') +
+      metricButton('USD','core_pce_mom','Core PCE month over month','macroData.core_pce_mom','%') + '</div></div>';
+    html += '<p class="ma-note">If FRED_API_KEY is not configured or the source has not returned data, these values remain unavailable. Click a LIVE value for its source, history and explanation.</p>';
+    return html;
+  }
+  function renderLabour() {
+    const fields = [
+      ['unemployment','Unemployment','macroData.unemployment','%'],
+      ['employment_rate','Employment rate','labour.employmentRate','%'],
+      ['employment_change','Employment change / payrolls','labour.employmentChange',''],
+      ['wage_growth','Wage growth','macroData.wageGrowth','%'],
+      ['participation_rate','Labour-force participation','macroData.participationRate','%'],
+      ['average_hourly_earnings','Average hourly earnings','labour.average_hourly_earnings',''],
+      ['average_weekly_hours','Average weekly hours','labour.average_weekly_hours',''],
+      ['job_openings','Job openings','labour.jobOpenings',''],
+      ['hires','Hires','labour.hires',''],
+      ['quits','Quits','labour.quits',''],
+      ['layoffs','Layoffs and discharges','labour.layoffs',''],
+      ['initial_claims','Initial jobless claims','labour.initialClaims',''],
+      ['continuing_claims','Continuing claims','labour.continuingClaims','']
+    ];
+    let html = panelTitle('G10 labour market', 'Country-specific official series are shown with their native frequency and unit. A dash means no verified observation is connected.');
+    html += '<div class="ma-table-wrap"><table class="ma-table ma-labour-table"><thead><tr><th>Economy</th>';
+    fields.forEach(field => html += '<th>' + esc(field[1]) + '</th>');
+    html += '</tr></thead><tbody>';
+    CODES.forEach(code => {
+      html += '<tr><td><strong>' + code + '</strong><small>' + esc(NAMES[code]) + '</small></td>';
+      fields.forEach(field => html += '<td>' + metricCell(code,field[0],field[2],field[3]) + '</td>');
+      html += '</tr>';
+    });
+    html += '</tbody></table></div>';
+    html += '<div class="ma-two-col">';
+    html += card('United States · BLS labour releases',
+      '<p class="ma-note">US payrolls, unemployment, participation, employment-population ratio, average hourly earnings, weekly hours and JOLTS openings, hires, quits and layoffs are sourced from BLS when the feed is available.</p>' +
+      '<p class="ma-note">ADP employment is a private survey and is not included until a licensed/verified data source is connected. It is not inferred from NFP.</p>');
+    html += card('Cross-country comparability',
+      '<p class="ma-note">OECD harmonised unemployment and participation series improve comparability, but reporting frequency, age bands and national definitions still differ. Read each observation’s metadata before comparing.</p>');
+    html += '</div>';
+    return html;
+  }
+  function renderGrowth() {
+    let html = panelTitle('Growth and business surveys', 'GDP values use the source-defined transformation. PMI values are withheld until a verified survey feed is connected.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Economy</th><th>Real GDP growth YoY</th><th>Manufacturing PMI</th><th>Services PMI</th><th>Composite PMI</th></tr></thead><tbody>';
+    CODES.forEach(code => {
+      html += '<tr><td><strong>' + code + '</strong><small>' + esc(NAMES[code]) + '</small></td>' +
+        '<td>' + metricCell(code,'gdp_growth','macroData.gdpGrowth','%') + '</td>' +
+        '<td>' + metricCell(code,'manufacturing_pmi','macroData.manufacturingPmi','') + '</td>' +
+        '<td>' + metricCell(code,'services_pmi','macroData.servicesPmi','') + '</td>' +
+        '<td>' + metricCell(code,'composite_pmi','macroData.compositePmi','') + '</td></tr>';
+    });
+    html += '</tbody></table></div><p class="ma-note">The PMI table remains blank unless a licensed or otherwise validated survey provider is configured. No seeded values are displayed as current readings.</p>';
+    return html;
+  }
+  function renderRates() {
+    let html = panelTitle('Policy rates · G10 comparison', 'This is the only indicator with the requested side-by-side G10 comparison. Rate differentials are calculated only when both current rates are verified.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Currency</th><th>Central bank</th><th>Policy rate</th><th>10Y nominal yield</th><th>2Y yield</th></tr></thead><tbody>';
+    const banks = {USD:'Federal Reserve',EUR:'European Central Bank',GBP:'Bank of England',JPY:'Bank of Japan',CAD:'Bank of Canada',AUD:'Reserve Bank of Australia',NZD:'Reserve Bank of New Zealand',CHF:'Swiss National Bank',SEK:'Sveriges Riksbank',NOK:'Norges Bank'};
+    CODES.forEach(code => {
+      const y2Key = code === 'USD' ? 'yield_2y' : 'yield_2y';
+      html += '<tr><td><strong>' + code + '</strong></td><td>' + esc(banks[code]) + '</td>' +
+        '<td>' + metricCell(code,'policy_rate','rate','%') + '</td>' +
+        '<td>' + metricCell(code,'yield_10y','yieldCurve.10Y','%') + '</td>' +
+        '<td>' + metricCell(code,y2Key,'yieldCurve.2Y','%') + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    html += panelTitle('G10 policy-rate differentials', 'A positive value means the base currency’s current policy rate is higher. This is not a market-implied forward rate.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Pair</th><th>Base policy rate</th><th>Quote policy rate</th><th>Difference</th></tr></thead><tbody>';
+    [['EUR/USD','EUR','USD'],['GBP/USD','GBP','USD'],['USD/JPY','USD','JPY'],['USD/CHF','USD','CHF'],['AUD/USD','AUD','USD'],['NZD/USD','NZD','USD'],['USD/CAD','USD','CAD'],['EUR/JPY','EUR','JPY'],['GBP/JPY','GBP','JPY'],['AUD/JPY','AUD','JPY']].forEach(pair => {
+      const a = liveValue(pair[1],'policy_rate','rate');
+      const b = liveValue(pair[2],'policy_rate','rate');
+      html += '<tr><td><strong>' + pair[0] + '</strong></td><td>' + (a === null ? '—' : fmt(a)+'%') +
+        '</td><td>' + (b === null ? '—' : fmt(b)+'%') + '</td><td>' +
+        (a === null || b === null ? '—' : fmt(a-b)+' pp') + '</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    const ut = data().usTreasury || {};
+    const treasuryDefs = [
+      ['DGS2','US 2Y nominal','yield_2y'],['DGS10','US 10Y nominal','yield_10y'],['DGS30','US 30Y nominal','yield_30y'],
+      ['DFII5','US 5Y real yield','real_yield_5y'],['DFII10','US 10Y real yield','real_yield_10y'],
+      ['T5YIE','US 5Y breakeven','breakeven_5y'],['T10YIE','US 10Y breakeven','breakeven_10y']
+    ];
+    html += panelTitle('US Treasury and real-yield monitor', 'Daily Treasury and TIPS observations via FRED. A missing API key leaves this panel unavailable.');
+    html += '<div class="ma-grid">';
+    treasuryDefs.forEach(([id,label,key]) => {
+      const row = ut[id];
+      const meta = metaFor('USD',key);
+      const live = meta && meta.status === 'live' && row && typeof row.value === 'number';
+      html += '<div class="ma-card"><h3>' + esc(label) + '</h3><div class="ma-value">' +
+        (live ? fmt(row.value)+'%' : '—') + '</div>' +
+        (live ? '<p class="ma-note">'+esc(row.period||'')+' · FRED</p>' : '<p class="ma-note">Not verified / FRED key not configured</p>') +
+        '</div>';
+    });
+    html += '</div>';
+    html += panelTitle('Central-bank tracker and market-implied expectations', 'Meeting dates, speeches, voting splits and forward-rate probabilities are not invented. Only source-backed statements are shown.');
+    const analysis = data().centralBankAnalysis || {};
+    html += '<div class="ma-grid">';
+    CODES.forEach(code => {
+      const item = analysis[code];
+      html += '<div class="ma-card"><h3>' + code + ' · ' + esc(banks[code]) + '</h3>' +
+        '<p class="ma-note">' + (item && item.the_read ? esc(item.the_read) : 'No verified statement summary available.') + '</p>' +
+        (item && item.source_link ? '<a class="ma-link" href="'+esc(item.source_link)+'" target="_blank" rel="noopener">Official statement</a>' : '') +
+        '<p class="ma-note">Market-implied 3M / 6M / 12M probability curve: not connected to a validated pricing source yet.</p></div>';
+    });
+    html += '</div>';
+    return html;
+  }
+  function loadWatchlist() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('g10MacroWatchlist') || 'null');
+      if (Array.isArray(saved)) return saved.filter(s => typeof s === 'string').slice(0,20);
+    } catch (_) {}
+    return ['EUR/USD','GBP/USD','USD/JPY','AUD/USD','XAU/USD'];
+  }
+  function saveWatchlist() {
+    try { localStorage.setItem('g10MacroWatchlist', JSON.stringify(watchlist)); } catch (_) {}
+  }
+  function renderFX() {
+    const quotes = quoteList();
+    let html = panelTitle('Personal FX watchlist', 'Your selection is saved in this browser. Prices appear only when a valid quote is returned by the connected provider.');
+    const symbols = Object.keys(quotes).concat(['EUR/USD','GBP/USD','USD/JPY','USD/CHF','USD/CAD','AUD/USD','NZD/USD','USD/SEK','USD/NOK','XAU/USD','WTI','DXY','VIX','SPX']);
+    const options = Array.from(new Set(symbols));
+    html += '<div class="ma-watch-controls"><select id="maAddPair" class="ma-select">' +
+      options.map(s => '<option value="' + esc(s) + '">' + esc(s) + '</option>').join('') +
+      '</select><button class="ma-button" onclick="addMacroWatchlistPair()">Add to watchlist</button></div>';
+    html += '<div class="ma-grid">';
+    watchlist.forEach(symbol => {
+      const q = quotes[symbol];
+      html += '<div class="ma-card"><div class="ma-card-head"><h3>' + esc(symbol) + '</h3>' +
+        '<button class="ma-remove" onclick="removeMacroWatchlistPair(\''+esc(symbol)+'\')">Remove</button></div>' +
+        '<div class="ma-value">' + (q && typeof q.price === 'number' ? fmt(q.price,5) : '—') + '</div>' +
+        '<p class="ma-note">' + (q ? (q.percentChange == null ? 'Change unavailable' : fmt(q.percentChange,2)+'% · daily change') +
+        ' · ' + esc(q.source || 'Market data') : 'No verified quote returned for this symbol.') + '</p></div>';
+    });
+    html += '</div>';
+    html += panelTitle('Institutional futures positioning · CFTC', 'CFTC Traders in Financial Futures, futures-only dataset; publication date and contract must remain visible.');
+    const cot = data().cotData || {};
+    html += '<div class="ma-grid">';
+    CODES.forEach(code => {
+      const item = cot[code];
+      html += '<div class="ma-card"><h3>' + code + ' · ' + esc(item && item.contract || 'Contract not available') + '</h3>';
+      if (item && item.latest) {
+        html += '<p class="ma-note">Report date: ' + esc(item.reportDate || item.latest.reportDate || '—') + '</p>' +
+          '<div class="ma-two-values"><span>Leveraged funds net: ' + fmt(item.latest.leveragedNet,0) + '</span>' +
+          '<span>Asset managers net: ' + fmt(item.latest.assetManagerNet,0) + '</span></div>' +
+          '<p class="ma-note">Source: CFTC TFF · futures only · <a class="ma-link" href="' + esc(item.sourceUrl || 'https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm') + '" target="_blank" rel="noopener">Open source</a></p>';
+      } else html += '<p class="ma-note">No verified contract observation yet. CFTC data is not a complete spot FX positioning measure.</p>';
+      html += '</div>';
+    });
+    html += '</div>';
+    return html;
+  }
+  function toLocalDate(dateString, zone) {
+    if (!dateString) return '—';
+    let date;
+    if (/Z$|[+-]\d\d:\d\d$/.test(dateString)) date = new Date(dateString);
+    else date = new Date(String(dateString).replace(' ','T') + 'Z');
+    if (Number.isNaN(date.getTime())) return esc(dateString);
+    return new Intl.DateTimeFormat(undefined,{timeZone:zone,dateStyle:'medium',timeStyle:'short'}).format(date);
+  }
+  function renderCalendar() {
+    let html = panelTitle('Economic calendar', 'Provider times are stored in UTC and converted to your selected timezone. Release time is not the same as the data reference period.');
+    const events = data().calendarData || [];
+    if (!events.length) {
+      html += '<div class="ma-empty">No verified calendar feed is available. Configure FMP_API_KEY or connect an official release calendar.</div>';
+      return html;
+    }
+    html += '<div class="ma-watch-controls"><select id="maImpactFilter" class="ma-select"><option value="">All impact levels</option><option>High</option><option>Medium</option><option>Low</option></select>' +
+      '<select id="maCurrencyFilter" class="ma-select"><option value="">All currencies</option>' +
+      CODES.map(c => '<option value="'+c+'">'+c+'</option>').join('') + '</select></div>';
+    html += '<div class="ma-table-wrap"><table class="ma-table" id="maCalendarTable"><thead><tr><th>Local release time</th><th>Currency</th><th>Release</th><th>Impact</th><th>Previous</th><th>Forecast</th><th>Actual</th></tr></thead><tbody>';
+    events.slice().sort((a,b) => String(a.date).localeCompare(String(b.date))).forEach((event,i) => {
+      html += '<tr data-impact="'+esc(event.impact||'')+'" data-currency="'+esc(event.currency||'')+'"><td>' + esc(toLocalDate(event.date,selectedTimezone)) +
+        '</td><td><strong>' + esc(event.currency || event.country || '—') + '</strong></td><td>' + esc(event.event || '—') +
+        '</td><td>' + esc(event.impact || '—') + '</td><td>' + esc(event.previous == null ? '—' : event.previous) +
+        '</td><td>' + esc(event.forecast == null ? '—' : event.forecast) + '</td><td>' + esc(event.actual == null ? 'Pending' : event.actual) + '</td></tr>';
+    });
+    html += '</tbody></table></div><p class="ma-note">A polling refresh does not change the official release schedule. FMP calendar availability and coverage depend on the account plan.</p>';
+    return html;
+  }
+  function renderNews() {
+    let html = panelTitle('Forex and macro news', 'Publication time is separate from the event time. Event time is shown as unknown unless the source explicitly reports it.');
+    const items = data().newsData || [];
+    if (!items.length) {
+      html += '<div class="ma-empty">No verified news feed is available. Configure FINNHUB_API_KEY or a licensed news feed.</div>';
+      return html;
+    }
+    html += '<div class="ma-news-list">';
+    items.slice(0,80).forEach(item => {
+      const eventTime = item.eventAt ? toLocalDate(item.eventAt,selectedTimezone) : 'Not independently established';
+      html += '<article class="ma-news-item"><h3>' + (item.url && /^https?:\/\//i.test(item.url) ?
+        '<a href="'+esc(item.url)+'" target="_blank" rel="noopener">'+esc(item.headline||'Untitled')+'</a>' : esc(item.headline||'Untitled')) +
+        '</h3><p>' + esc(item.summary || '') + '</p><div class="ma-news-meta">Publisher: ' + esc(item.source || item.sourceName || '—') +
+        ' · Published: ' + esc(toLocalDate(item.publishedAt,selectedTimezone)) + ' · Event time: ' + esc(eventTime) +
+        '</div></article>';
+    });
+    html += '</div>';
+    return html;
+  }
+  function renderQuality() {
+    const health = data().liveDataHealth || {};
+    const feeds = feedEntries();
+    let html = panelTitle('Data quality and feed diagnostics', 'LIVE means a dated observation was received from the named provider. STALE and UNVERIFIED values must not be used as current.');
+    html += '<div class="ma-kpi-grid">' +
+      kpi('Core feed health',feedStatusText(),(health.coreFeedsOk||0)+' / '+(health.coreFeedsTotal||5)+' complete') +
+      kpi('Extended feed health',String((data().extendedDataHealth||{}).status||'not received'),'Optional integrations and credentials') +
+      kpi('Verified observations',String(liveCount()),'Indicator metadata status = LIVE') +
+      kpi('Last refresh',health.lastRun ? new Date(health.lastRun).toLocaleString() : 'Not received','Server retrieval time') + '</div>';
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Feed</th><th>Status</th><th>Details</th></tr></thead><tbody>';
+    Object.entries(feeds).forEach(([name,item]) => {
+      const detail = item.error || item.reason || item.source || (item.countriesUpdated != null ? item.countriesUpdated+' updated' : '') ||
+        (item.symbolsUpdated != null ? item.symbolsUpdated+' symbols' : '') || 'No details returned';
+      html += '<tr><td><strong>'+esc(name)+'</strong></td><td>'+statusTag(item.status)+'</td><td>'+esc(detail)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    html += panelTitle('Indicator audit', 'Only the data status and source metadata are authoritative; sample fallback values are never represented as live.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Currency</th><th>Policy rate</th><th>CPI</th><th>Unemployment</th><th>GDP</th><th>10Y</th></tr></thead><tbody>';
+    CODES.forEach(code => {
+      html += '<tr><td><strong>'+code+'</strong></td>' +
+        '<td>'+statusTag((metaFor(code,'policy_rate')||{}).status)+'</td>' +
+        '<td>'+statusTag((metaFor(code,'cpi_yoy')||{}).status)+'</td>' +
+        '<td>'+statusTag((metaFor(code,'unemployment')||{}).status)+'</td>' +
+        '<td>'+statusTag((metaFor(code,'gdp_growth')||{}).status)+'</td>' +
+        '<td>'+statusTag((metaFor(code,'yield_10y')||{}).status)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+    return html;
+  }
+  const RENDERERS = {
+    dashboard:renderDashboard, inflation:renderInflation, labour:renderLabour,
+    growth:renderGrowth, rates:renderRates, fx:renderFX, calendar:renderCalendar,
+    news:renderNews, quality:renderQuality
+  };
+  function renderCurrentTab() {
+    if (!el('maMain')) return;
+    const descriptions = {
+      dashboard:'Daily macro briefing, economy snapshot, regime monitor and intermarket context.',
+      inflation:'Headline CPI/HICP, core CPI, PPI and US PCE with source-aware detail popups.',
+      labour:'Full labour-market dashboard with country-specific units, frequencies and source dates.',
+      growth:'GDP, manufacturing PMI and services PMI.',
+      rates:'G10 policy-rate comparison, rate differentials, Treasury yields and central-bank notes.',
+      fx:'Personal watchlist, market quotes, currency futures positioning and intermarket instruments.',
+      calendar:'Actual, forecast and previous readings, converted from UTC to your selected timezone.',
+      news:'Forex, macro and central-bank news with publication and event times separated.',
+      quality:'Source coverage, latest refresh and indicator-level verification status.'
+    };
+    el('maTabDescription').textContent = descriptions[activeTab] || '';
+    el('maMain').innerHTML = RENDERERS[activeTab]();
+    bindTabControls();
+  }
+  function bindTabControls() {
+    const impact = el('maImpactFilter');
+    const currency = el('maCurrencyFilter');
+    const apply = function() {
+      document.querySelectorAll('#maCalendarTable tbody tr').forEach(row => {
+        const okImpact = !impact || !impact.value || row.dataset.impact.toLowerCase() === impact.value.toLowerCase();
+        const okCurrency = !currency || !currency.value || row.dataset.currency === currency.value;
+        row.style.display = okImpact && okCurrency ? '' : 'none';
+      });
+    };
+    if (impact) impact.addEventListener('change',apply);
+    if (currency) currency.addEventListener('change',apply);
+    const country = el('maCountrySelect');
+    if (country) country.value = selectedCurrency;
+  }
+  function chartSvg(rows) {
+    if (!rows || rows.length < 2) return '<div class="ma-empty">Historical series not yet populated. The chart will expand as dated source observations are stored; no synthetic history is generated.</div>';
+    const values = rows.map(r => Number(r.value)).filter(Number.isFinite);
+    if (values.length < 2) return '<div class="ma-empty">Not enough verified observations to draw a trend.</div>';
+    const width=780,height=180,pad=18,min=Math.min.apply(null,values),max=Math.max.apply(null,values);
+    const range=max-min || 1;
+    const points=values.map((v,i) => {
+      const x=pad+(i/(values.length-1))*(width-pad*2);
+      const y=height-pad-((v-min)/range)*(height-pad*2);
+      return x.toFixed(1)+','+y.toFixed(1);
+    }).join(' ');
+    return '<svg class="ma-chart" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Historical indicator chart">' +
+      '<line x1="'+pad+'" y1="'+(height-pad)+'" x2="'+(width-pad)+'" y2="'+(height-pad)+'" stroke="currentColor" opacity=".25"/>' +
+      '<polyline fill="none" stroke="#a78bfa" stroke-width="2.5" points="'+points+'"/>' +
+      '<text x="'+pad+'" y="12" fill="currentColor" font-size="10">'+esc(fmt(max))+'</text>' +
+      '<text x="'+pad+'" y="'+(height-2)+'" fill="currentColor" font-size="10">'+esc(fmt(min))+'</text></svg>';
+  }
+  function impactScenario(type, actual, forecast) {
+    if (typeof actual !== 'number' || typeof forecast !== 'number') return {
+      label:'Not enough release data', text:'A directional release assessment requires both actual and market forecast values.'
+    };
+    const diff=actual-forecast;
+    if (Math.abs(diff)<0.000001) return {label:'In line / mixed',text:'The actual matched the forecast. Market reaction depends on positioning, revisions and the details of the release.'};
+    const inverse=['unemployment','initial_claims','continuing_claims','layoffs'];
+    const positive=(inverse.includes(type) ? diff<0 : diff>0);
+    if (type==='cpi_yoy'||type==='pce_yoy'||type==='core_pce_yoy'||type==='core_inflation') {
+      return {label:positive?'Hawkish inflation surprise':'Dovish inflation surprise',
+        text:positive?'A hotter print can lift expected policy rates and support the currency initially, but a supply-driven inflation shock can also hurt growth.':'A cooler print can reduce expected policy rates and weigh on the currency; a broad disinflation trend may also improve real incomes and growth.'};
+    }
+    return {label:positive?'Potential currency-positive surprise':'Potential currency-negative surprise',
+      text:positive?'A stronger reading can improve the growth or policy-rate outlook relative to expectations.':'A weaker reading can lower expected rates or growth expectations relative to expectations.'};
+  }
+  function pairImpactRows(code, bias) {
+    const pairs=PAIR_MAP[code] || [];
+    if (!pairs.length) return '<p class="ma-note">No mapped major pairs for this currency.</p>';
+    const currencyStronger = bias === 'positive';
+    return '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Pair</th><th>Conditional direction</th><th>Reason</th></tr></thead><tbody>' +
+      pairs.map(pair=>{
+        const parts=pair.split('/');
+        const base=parts[0]===code;
+        const quote=parts[1]===code;
+        const up = base ? currencyStronger : quote ? !currencyStronger : null;
+        return '<tr><td><strong>'+esc(pair)+'</strong></td><td>'+(up===null?'Mixed / indirect':up?'Potentially higher':'Potentially lower')+
+          '</td><td>'+ (base?'Selected currency is the base currency.':'Selected currency is the quote currency.')+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+  }
+  async function openIndicator(code,key,months) {
+    selectedCurrency=code;
+    const endpoint=API_BASE+'/api/indicator?type='+encodeURIComponent(key)+'&currency='+encodeURIComponent(code)+'&months='+encodeURIComponent(months||12);
+    const response=await fetch(endpoint);
+    if(!response.ok) throw new Error('Indicator API returned HTTP '+response.status);
+    return response.json();
+  }
+  async function openMacroIndicator(code,key) {
+    const modal=el('maModal');
+    if (!modal) return;
+    modal.classList.add('open');
+    el('maModalTitle').textContent=code+' · '+(key.replace(/_/g,' '));
+    el('maModalSubtitle').textContent='Loading verified observation, source and history…';
+    el('maModalBody').innerHTML='<div class="ma-empty">Loading indicator information…</div>';
+    modalState={code,key,months:12};
+    try {
+      cachedIndicator=await openIndicator(code,key,12);
+      drawIndicatorModal();
+    } catch(error) {
+      el('maModalSubtitle').textContent='Detailed API analysis is unavailable.';
+      const explain={
+        cpi_yoy:'CPI tracks consumer prices. It may rise due to energy, food, rent, services demand, wage pass-through, supply constraints or currency weakness. It may fall as supply normalises, demand cools or earlier price increases leave the annual comparison.',
+        pce_yoy:'PCE measures prices of goods and services consumed by or on behalf of households. Check headline and core, monthly momentum, revisions and spending composition.',
+        unemployment:'Unemployment is the share of the labour force without a job and actively seeking one. Read it with participation, employment, hours, wages and revisions.'
+      };
+      el('maModalBody').innerHTML='<div class="ma-empty">'+esc(explain[key]||'A validated indicator API response is not available. Check the backend connection and Data Quality tab.')+
+        '</div><p class="ma-note">'+esc(error.message)+'</p>';
+    }
+  }
+  function drawIndicatorModal() {
+    const d=cachedIndicator, s=modalState;
+    if (!d || !s) return;
+    const meta=d.metadata || {};
+    const val=d.actual;
+    const previous=d.previous && d.previous.value;
+    const forecast=d.forecast==null?null:Number(d.forecast);
+    const scenario=impactScenario(s.key, val, forecast);
+    let rows=(d.history||[]).slice();
+    const months=s.months===240?240:s.months;
+    if (months && months<240) rows=rows.slice(-months);
+    const historyTrend=rows.length>1 ? (rows[rows.length-1].value>rows[rows.length-2].value?'Above prior observation':'Below / equal to prior observation') : 'Not enough history yet';
+    let html='<div class="ma-kpi-grid">' +
+      kpi('Latest observation',val==null?'—':fmt(val)+(meta.unit==='%'?'%':''),meta.period||'No observation period')+
+      kpi('Previous stored point',previous==null?'—':fmt(previous),d.previous && d.previous.period || 'No earlier point')+
+      kpi('Forecast',forecast==null?'—':fmt(forecast),'Provider calendar estimate')+
+      kpi('Source status',String(d.sourceStatus||'unverified').toUpperCase(),meta.frequency||'Frequency unavailable')+'</div>';
+    html+='<div class="ma-explain-grid">' +
+      '<section><h4>What is it?</h4><p>'+esc(d.what_is_this||'See the source definition below.')+'</p></section>' +
+      '<section><h4>Why it can increase</h4><p>'+esc(d.why_increase||'See the official series notes.')+'</p></section>' +
+      '<section><h4>Why it can decrease</h4><p>'+esc(d.why_decrease||'See the official series notes.')+'</p></section>' +
+      '<section><h4>Economic and policy impact</h4><p>'+esc(d.typical_impact||'Market impact depends on the surprise and central-bank reaction function.')+'</p></section>' +
+      '<section><h4>Forex interpretation</h4><p>'+esc(d.forex_note||'Compare the surprise with relative policy expectations and other macro indicators.')+'</p></section></div>';
+    html+='<div class="ma-section-title">Actual vs forecast vs previous</div><div class="ma-callout"><strong>'+esc(scenario.label)+'</strong><p>'+esc(scenario.text)+'</p></div>';
+    html+='<div class="ma-section-title">Historical trend · '+esc(historyTrend)+'</div>' +
+      '<div class="ma-watch-controls">'+TIMEFRAMES.map(tf=>'<button class="ma-time-button'+(Number(tf[0])===s.months?' active':'')+
+        '" onclick="changeMacroHistory('+tf[0]+')">'+tf[1]+'</button>').join('')+'</div>' +
+      chartSvg(rows)+'<p class="ma-note">Showing '+rows.length+' verified observations. Available history: '+(d.historyAvailable||0)+
+        '. When there are fewer points than the selected timeframe, the chart displays all retained points.</p>';
+    html+='<div class="ma-section-title">Conditional forex pair impact</div>'+pairImpactRows(s.code,scenario.label.includes('Positive')||scenario.label.includes('Hawkish')?'positive':
+      scenario.label.includes('Negative')||scenario.label.includes('Dovish')?'negative':'mixed');
+    html+='<div class="ma-section-title">Historical market reaction after similar releases</div>' +
+      '<div class="ma-empty">1-hour and 24-hour post-release price reactions require a timestamped economic-event archive matched to intraday FX candles. This dataset is not connected yet, so historical reactions are not fabricated.</div>';
+    html+='<div class="ma-source-line">'+statusTag(meta.status)+' '+sourceBlock(meta)+
+      '<p class="ma-note">Retrieved: '+esc(meta.retrievedAt?new Date(meta.retrievedAt).toLocaleString():'Not recorded')+
+      ' · The publication/reference period can be older than the retrieval time.</p></div>';
+    if (d.usTreasury) html+='<p class="ma-note">US Treasury context is available in Rates & Yields.</p>';
+    el('maModalTitle').textContent=(d.label||s.key.replace(/_/g,' '))+' · '+s.code;
+    el('maModalSubtitle').textContent='Definition, drivers, market interpretation and source provenance';
+    el('maModalBody').innerHTML=html;
+  }
+  function closeMacroModal() {
+    if (el('maModal')) el('maModal').classList.remove('open');
+  }
+  async function changeMacroHistory(months) {
+    if (!modalState) return;
+    modalState.months=months;
+    try {
+      cachedIndicator=await openIndicator(modalState.code,modalState.key,months);
+      drawIndicatorModal();
+    } catch(error) {
+      el('maModalBody').innerHTML='<div class="ma-empty">Could not load this history range: '+esc(error.message)+'</div>';
+    }
+  }
+  function addWatchlistPair() {
+    const select=el('maAddPair');
+    if (!select) return;
+    const symbol=select.value;
+    if (symbol && !watchlist.includes(symbol) && watchlist.length<20) {
+      watchlist.push(symbol); saveWatchlist(); renderCurrentTab();
+    }
+  }
+  function removeWatchlistPair(symbol) {
+    watchlist=watchlist.filter(s=>s!==symbol); saveWatchlist(); renderCurrentTab();
+  }
+  function updateHeader() {
+    const health=data().liveDataHealth||{};
+    const pill=el('maRefreshStatus');
+    if (pill) {
+      const text=feedStatusText();
+      pill.textContent=text;
+      pill.className='ma-live-pill '+String(health.status||'').toLowerCase();
+    }
+    const time=el('maRefreshTime');
+    if (time) time.textContent=health.lastRun?'Refresh '+new Date(health.lastRun).toLocaleTimeString():'No verified refresh';
+  }
+  function renderApp() {
+    if (!el('macroApp')) return;
+    updateHeader();
+    renderCurrentTab();
+  }
+
+  // Public handlers used by accessible buttons generated in this module.
+  window.switchMacroTab=switchTab;
+  window.openMacroIndicator=openMacroIndicator;
+  window.closeMacroModal=closeMacroModal;
+  window.changeMacroHistory=changeMacroHistory;
+  window.addMacroWatchlistPair=addWatchlistPair;
+  window.removeMacroWatchlistPair=removeWatchlistPair;
+
+  shell();
+  const previousRender=window.renderAllTabs;
+  if (typeof previousRender==='function') {
+    window.renderAllTabs=function() {
+      previousRender.apply(this,arguments);
+      renderApp();
+    };
+  }
+  window.addEventListener('keydown',function(event){if(event.key==='Escape')closeMacroModal();});
+  renderApp();
+})();
