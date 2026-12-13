@@ -85,7 +85,7 @@ function ageDays(period) {
 }
 
 function latestByArea(rows, aliases) {
-  const candidates = rows.filter(r => r.REF_AREA && r.TIME_PERIOD && Number.isFinite(Number(r.OBS_VALUE)));
+  const candidates = rows.filter(r => r.REF_AREA && r.TIME_PERIOD && r.OBS_VALUE !== '' && r.OBS_VALUE !== '.' && Number.isFinite(Number(r.OBS_VALUE)));
   const result = {};
   for (const [ccy, areaAliases] of Object.entries(aliases)) {
     const matches = candidates.filter(r => areaAliases.includes(r.REF_AREA));
@@ -153,9 +153,9 @@ async function fetchBISPolicyRates() {
   const rows = parseCsv(await fetchText(url));
   const result = {};
   for (const [ccy, config] of Object.entries(G10)) {
-    let matches = rows.filter(r => config.bis.includes(r.REF_AREA) && Number.isFinite(Number(r.OBS_VALUE)));
+    let matches = rows.filter(r => config.bis.includes(r.REF_AREA) && r.OBS_VALUE !== '' && r.OBS_VALUE !== '.' && Number.isFinite(Number(r.OBS_VALUE)));
     if (!matches.length && ccy === 'EUR') {
-      matches = rows.filter(r => ['XM', 'EA', 'EA20'].includes(r.REF_AREA) && Number.isFinite(Number(r.OBS_VALUE)));
+      matches = rows.filter(r => ['XM'].includes(r.REF_AREA) && r.OBS_VALUE !== '' && r.OBS_VALUE !== '.' && Number.isFinite(Number(r.OBS_VALUE)));
     }
     if (!matches.length) continue;
     const daily = matches.filter(r => String(r.FREQ).toUpperCase().startsWith('D'));
