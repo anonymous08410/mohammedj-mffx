@@ -77,7 +77,7 @@
         ['BIS policy rates','OECD headline CPI','OECD unemployment','OECD real GDP','OECD 10Y government yields','Frankfurter FX reference rates','Twelve Data gold quote'].forEach(function (name) {
             const feed = feeds[name] || {};
             const feedStatus = feed.status || 'not received';
-            const details = feed.error || (feed.source ? feed.source + (feed.period ? ' · ' + feed.period : '') : 'No successful response recorded');
+            const details = feed.error || (feed.countriesUpdated != null ? feed.countriesUpdated + ' / 10 countries returned dated observations' : (feed.source ? feed.source + (feed.period ? ' · ' + feed.period : '') : 'No successful response recorded'));
             html += '<tr><td style="padding:8px;border-bottom:1px solid var(--border);">' + esc(name) + '</td>' +
                 '<td style="padding:8px;border-bottom:1px solid var(--border);"><span class="data-status ' + esc(feedStatus) + '">' + esc(feedStatus.toUpperCase()) + '</span></td>' +
                 '<td style="padding:8px;border-bottom:1px solid var(--border);">' + esc(details) + '</td></tr>';
