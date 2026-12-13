@@ -74,7 +74,7 @@
         html += '<div class="card" style="margin-bottom:15px;"><b>Feed diagnostics</b>';
         html += '<div style="overflow-x:auto;margin-top:8px;"><table style="width:100%;border-collapse:collapse;font-size:11px;min-width:650px;">';
         html += '<thead><tr><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Feed</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Status</th><th style="text-align:left;padding:8px;border-bottom:1px solid var(--border);">Details</th></tr></thead><tbody>';
-        ['BIS policy rates','OECD headline CPI','OECD unemployment','OECD real GDP','Frankfurter FX reference rates','Twelve Data gold quote'].forEach(function (name) {
+        ['BIS policy rates','OECD headline CPI','OECD unemployment','OECD real GDP','OECD 10Y government yields','Frankfurter FX reference rates','Twelve Data gold quote'].forEach(function (name) {
             const feed = feeds[name] || {};
             const feedStatus = feed.status || 'not received';
             const details = feed.error || (feed.source ? feed.source + (feed.period ? ' · ' + feed.period : '') : 'No successful response recorded');
@@ -242,13 +242,12 @@
             ? Object.keys(allData.g10Data).find(function (key) { return allData.g10Data[key] === data; })
             : null;
         if (!code) return 'N/A';
-        const required = ['policy_rate','cpi_yoy','unemployment','gdp_growth','yield_10y'];
+        const required = ['policy_rate','cpi_yoy','unemployment','gdp_growth'];
         if (!required.every(function (key) { return metricIsLive(code, key); })) return 'N/A';
         let score = 5;
         if (data.macroData.gdpGrowth > 1) score += 1;
         if (data.macroData.unemployment < 4) score += 1;
         if (data.inflation < 3) score += 0.5;
-        if (data.realYields && data.realYields.rea_10y > 1.5) score += 1;
         if (data.rate > 3.5) score += 0.5;
         return Math.min(10, score).toFixed(1);
     }
@@ -265,7 +264,7 @@
     function renderScoreCard() {
         if (!allData.g10Data) return;
         let html = '<h3 style="margin-bottom:12px;">⭐ Macro scorecard</h3>';
-        html += '<div class="data-integrity-banner">A composite score is withheld until its required inputs, including the 10Y yield, have verified source observations. This avoids producing a numeric score from a mix of seeded and live data.</div><div class="scorecard">';
+        html += '<div class="data-integrity-banner">A composite score is withheld until policy rate, headline CPI, unemployment and real GDP growth all have verified source observations. The score is a simple dashboard indicator, not a forecast or trading signal.</div><div class="scorecard">';
         Object.keys(allData.g10Data).forEach(function (code) {
             const country = allData.g10Data[code];
             const score = getMacroScore(country);
