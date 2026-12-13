@@ -762,21 +762,26 @@ async function refreshExtendedData(data) {
   ]);
 
   const feedIndicators = {
-    'BLS US labour': ['us_unemployment_cps','us_participation_cps','us_employment_population_ratio_cps',
+    'BLS US labour': { countries: ['USD'], indicators: [
+      'us_unemployment_cps','us_participation_cps','us_employment_population_ratio_cps',
       'employment_change','nonfarm_payroll_employment','average_hourly_earnings','average_weekly_hours',
-      'job_openings','hires','quits','layoffs','wage_growth'],
-    'OECD labour participation': ['participation_rate'],
-    'OECD employment rate': ['employment_rate'],
-    'FRED US macro and Treasury': ['pce_yoy','pce_mom','core_pce_yoy','core_pce_mom','yield_2y','yield_10y',
-      'yield_30y','real_yield_5y','real_yield_10y','breakeven_5y','breakeven_10y','initial_claims','continuing_claims']
+      'job_openings','hires','quits','layoffs','wage_growth'
+    ] },
+    'OECD labour participation': { countries: Object.keys(data.g10Data || {}), indicators: ['participation_rate'] },
+    'OECD employment rate': { countries: Object.keys(data.g10Data || {}), indicators: ['employment_rate'] },
+    'FRED US macro and Treasury': { countries: ['USD'], indicators: [
+      'pce_yoy','pce_mom','core_pce_yoy','core_pce_mom','yield_2y',
+      'yield_30y','real_yield_5y','real_yield_10y','breakeven_5y','breakeven_10y',
+      'initial_claims','continuing_claims'
+    ] }
   };
-  Object.entries(feedIndicators).forEach(([feedName, indicators]) => {
+  Object.entries(feedIndicators).forEach(([feedName, spec]) => {
     const feed = feeds[feedName] || {};
     if (['ok','healthy','partial'].includes(String(feed.status || '').toLowerCase())) return;
-    for (const code of Object.keys(data.g10Data || {})) {
+    for (const code of spec.countries) {
       data.indicatorMeta = data.indicatorMeta || {};
       data.indicatorMeta[code] = data.indicatorMeta[code] || {};
-      for (const key of indicators) {
+      for (const key of spec.indicators) {
         const meta = data.indicatorMeta[code][key];
         if (meta && meta.status === 'live') {
           meta.status = 'stale';
