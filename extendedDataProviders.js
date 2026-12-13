@@ -543,7 +543,7 @@ async function fetchCftcCot(data) {
     updated++;
   }
   if (!updated) throw new Error('No matching G10 currency futures contracts were returned by CFTC');
-  return { currenciesUpdated: updated, source: 'CFTC Traders in Financial Futures, futures only' };
+  return { currenciesUpdated: updated, currenciesExpected: 10, source: 'CFTC Traders in Financial Futures, futures only' };
 }
 
 const MARKET_SYMBOLS = [
@@ -674,7 +674,11 @@ async function refreshExtendedData(data) {
       feeds[name] = result && result.status
         ? result
         : Object.assign({ status: 'ok' }, result || {});
-      if (feeds[name].failures && feeds[name].failures.length) {
+      if ((feeds[name].failures && feeds[name].failures.length) ||
+          (feeds[name].countriesExpected != null && feeds[name].countriesUpdated != null &&
+           feeds[name].countriesUpdated < feeds[name].countriesExpected) ||
+          (feeds[name].symbolsExpected != null && feeds[name].symbolsUpdated != null &&
+           feeds[name].symbolsUpdated < feeds[name].symbolsExpected)) {
         feeds[name].status = feeds[name].status === 'ok' ? 'partial' : feeds[name].status;
       }
     } catch (error) {
@@ -726,9 +730,11 @@ async function refreshExtendedData(data) {
     }
   });
   const notConfigured = Object.entries(feeds).filter(([,feed]) => feed && feed.status === 'not_configured').map(([name]) => name);
+  const partialFeeds = Object.values(feeds).some(feed => feed && ['partial','error'].includes(String(feed.status || '').toLowerCase()));
   data.extendedDataHealth = {
-    status: failures.length || notConfigured.length ? 'partial' : 'ok',
-    feeds, failures, notConfigured, lastRun: isoNow()
+    status: failures.length || notConfigured.length || partialFeeds ? 'partial' : 'ok',
+    feeds, failures, notConfigured, partialFeeds: Object.entries(feeds).filter(([,feed]) => feed && feed.status === 'partial').map(([name]) => name),
+    lastRun: isoNow()
   };
   if (data.liveDataHealth) {
     data.liveDataHealth.feeds = Object.assign({}, data.liveDataHealth.feeds || {}, feeds);
