@@ -11,12 +11,7 @@ const setMeta = providers.setMeta;
 const fs = require('fs');
 const path = require('path');
 
-const TWELVEDATA_API_KEY = process.env.TWELVEDATA_API_KEY;
 const SNAPSHOT_DIR = process.env.DATA_SNAPSHOT_DIR || path.join(__dirname, 'data-snapshots');
-
-if (!TWELVEDATA_API_KEY) {
-  console.warn('[dataFetcher] TWELVEDATA_API_KEY not set — live gold quote unavailable.');
-}
 
 function ensureIntegrityModel(data) {
   data.indicatorMeta = data.indicatorMeta || {};
@@ -97,18 +92,6 @@ async function fetchFrankfurterRates(base) {
   };
 }
 
-async function fetchTwelveDataPrice(symbol) {
-  if (!TWELVEDATA_API_KEY) throw new Error('TWELVEDATA_API_KEY not configured');
-  const url = 'https://api.twelvedata.com/price?symbol=' + encodeURIComponent(symbol) +
-    '&apikey=' + encodeURIComponent(TWELVEDATA_API_KEY);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error('Twelve Data HTTP ' + response.status);
-  const json = await response.json();
-  if (json.status === 'error' || json.price === undefined) throw new Error(json.message || 'No price returned');
-  const value = Number(json.price);
-  if (!Number.isFinite(value)) throw new Error('Twelve Data price is not numeric');
-  return value;
-}
 
 function saveDailySnapshot(data) {
   try {
