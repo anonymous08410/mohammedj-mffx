@@ -57,19 +57,29 @@ function addHistory(data, country, key, reading) {
 function writeMeta(data, country, key, reading) {
   data.indicatorMeta = data.indicatorMeta || {};
   data.indicatorMeta[country] = data.indicatorMeta[country] || {};
-  const meta = Object.assign({}, reading, {
+  const history = Array.isArray(reading.history) ? reading.history : [];
+  const metaFields = Object.assign({}, reading);
+  delete metaFields.history;
+  const meta = Object.assign({}, metaFields, {
     status: 'live',
     retrievedAt: isoNow()
   });
   data.indicatorMeta[country][key] = meta;
   data.liveFields = data.liveFields || {};
   data.liveFields[country + '.' + key] = meta.retrievedAt;
-  addHistory(data, country, key, {
-    period: meta.period,
-    value: meta.value,
-    retrievedAt: meta.retrievedAt,
-    source: meta.source
-  });
+  if (history.length) {
+    history.forEach(function (row) {
+      addHistory(data, country, key, {
+        period: row.period, value: row.value, retrievedAt: meta.retrievedAt,
+        source: row.source || meta.source
+      });
+    });
+  } else {
+    addHistory(data, country, key, {
+      period: meta.period, value: meta.value,
+      retrievedAt: meta.retrievedAt, source: meta.source
+    });
+  }
   return meta;
 }
 
@@ -111,8 +121,9 @@ async function fetchBlsLabour(data) {
     calculations: false,
     annualaverage: false
   };
+  const blsVersion = process.env.BLS_API_KEY ? 'v2' : 'v1';
   if (process.env.BLS_API_KEY) payload.registrationkey = process.env.BLS_API_KEY;
-  const response = await getJson('https://api.bls.gov/publicAPI/v2/timeseries/data/', {
+  const response = await getJson('https://api.bls.gov/publicAPI/' + blsVersion + '/timeseries/data/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
     body: JSON.stringify(payload)
@@ -122,7 +133,7 @@ async function fetchBlsLabour(data) {
   }
 
   const definitions = {
-    LNS14000000: ['unemployment_rate', 'Unemployment rate', '%'],
+    LNS14000000: ['unemployment', 'Unemployment rate', '%'],
     LNS11300000: ['participation_rate', 'Labour-force participation rate', '%'],
     LNS12300000: ['employment_rate', 'Employment-population ratio', '%'],
     CES0000000001: ['nonfarm_payroll_employment', 'Total nonfarm payroll employment', 'thousand jobs'],
@@ -138,6 +149,7 @@ async function fetchBlsLabour(data) {
   country.labour = country.labour || {};
   country.macroData = country.macroData || {};
   let updated = 0;
+  let latestPeriod = null;
   const seriesRows = {};
   for (const id of seriesIds) {
     const rows = mapBlsSeries(response, id);
@@ -146,13 +158,17 @@ async function fetchBlsLabour(data) {
     const definition = definitions[id];
     const latest = rows[0];
     const period = parsePeriodFromBls(latest);
+    latestPeriod = latestPeriod && latestPeriod > period ? latestPeriod : period;
     const value = Number(latest.value);
+    const history = rows.slice().reverse().map(row => ({
+      period: parsePeriodFromBls(row), value: Number(row.value)
+    })).filter(row => row.period && Number.isFinite(row.value));
     const meta = writeMeta(data, 'USD', definition[0], {
       value, period, frequency: 'Monthly',
       source: 'U.S. Bureau of Labor Statistics (BLS) Public Data API',
       sourceUrl: 'https://www.bls.gov/developers/',
       definition: definition[1] + '; seasonally adjusted BLS series.',
-      unit: definition[2]
+      unit: definition[2], history
     });
     country.labour[definition[0]] = value;
     if (id === 'LNS14000000') country.macroData.unemployment = value;
@@ -166,6 +182,10 @@ async function fetchBlsLabour(data) {
     updated++;
     if (id === 'CES0000000001' && rows[1]) {
       const change = value - Number(rows[1].value);
+      const changeHistory = rows.slice(0,-1).map((row,i) => ({
+        period: parsePeriodFromBls(row),
+        value: Number(row.value) - Number(rows[i+1].value)
+      })).filter(row => row.period && Number.isFinite(row.value)).reverse();
       if (Number.isFinite(change)) {
         country.labour.employmentChange = change;
         country.macroData.NFP = Math.round(change * 1000);
@@ -174,7 +194,7 @@ async function fetchBlsLabour(data) {
           source: 'U.S. Bureau of Labor Statistics, Current Employment Statistics (CES)',
           sourceUrl: 'https://www.bls.gov/ces/',
           definition: 'Month-over-month change in total nonfarm payroll employment; thousands of jobs, seasonally adjusted.',
-          unit: 'thousand jobs'
+          unit: 'thousand jobs', history: changeHistory
         });
       }
     }
@@ -188,20 +208,34 @@ async function fetchBlsLabour(data) {
       });
       if (yearAgo && Number(yearAgo.value) !== 0) {
         const yoy = (value / Number(yearAgo.value) - 1) * 100;
+        const wageHistory = rows.filter(row => {
+          const periodRow = parsePeriodFromBls(row);
+          if (!periodRow) return false;
+          const dateRow = new Date(periodRow + '-01T00:00:00Z');
+          dateRow.setUTCMonth(dateRow.getUTCMonth() + 12);
+          return rows.some(candidate => parsePeriodFromBls(candidate) === dateRow.toISOString().slice(0,7) &&
+            Number(candidate.value) !== 0);
+        }).map(row => {
+          const periodRow = parsePeriodFromBls(row);
+          const dateRow = new Date(periodRow + '-01T00:00:00Z');
+          dateRow.setUTCMonth(dateRow.getUTCMonth() + 12);
+          const future = rows.find(candidate => parsePeriodFromBls(candidate) === dateRow.toISOString().slice(0,7));
+          return { period: periodRow, value: (Number(future.value) / Number(row.value) - 1) * 100 };
+        }).filter(item => Number.isFinite(item.value)).reverse();
         country.macroData.wageGrowth = yoy;
         writeMeta(data, 'USD', 'wage_growth', {
           value: yoy, period, frequency: 'Monthly',
           source: 'U.S. Bureau of Labor Statistics, Average Hourly Earnings',
           sourceUrl: 'https://www.bls.gov/ces/',
           definition: 'Year-over-year change in average hourly earnings, total private, calculated from the published monthly level.',
-          unit: '%'
+          unit: '%', history: wageHistory
         });
       }
     }
   }
   country.labour.source = 'BLS';
-  country.labour.period = period;
-  return { countriesUpdated: updated ? 1 : 0, seriesUpdated: updated, period: period || null,
+  country.labour.period = latestPeriod;
+  return { countriesUpdated: updated ? 1 : 0, seriesUpdated: updated, period: latestPeriod || null,
     source: 'U.S. Bureau of Labor Statistics (BLS) Public Data API' };
 }
 
@@ -236,8 +270,10 @@ async function fetchOecdParticipation(data) {
     country.labour = country.labour || {};
     country.labour.participationRate = reading.value;
     country.labour.participationPeriod = reading.period;
+    const history = rows.filter(row => mapping[row.REF_AREA] === currency && row.TIME_PERIOD &&
+      Number.isFinite(Number(row.OBS_VALUE))).map(row => ({period:row.TIME_PERIOD,value:Number(row.OBS_VALUE)}));
     writeMeta(data, currency, 'participation_rate', {
-      value: reading.value, period: reading.period, frequency: 'Quarterly',
+      value: reading.value, period: reading.period, frequency: 'Quarterly', history,
       source: 'OECD Data Explorer, Labour force participation rate',
       sourceUrl: 'https://data-explorer.oecd.org/',
       definition: 'Labour-force participation rate, total persons aged 15–64, seasonally adjusted; OECD harmonised series.',
