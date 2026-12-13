@@ -227,17 +227,40 @@
       }
       const cpiRising = hCpi.length > 1 ? cpi > hCpi[hCpi.length-2].value : null;
       const gdpImproving = hGdp.length > 1 ? gdp > hGdp[hGdp.length-2].value : null;
+      const countryData = data().g10Data && data().g10Data[code] || {};
+      const unemployment = liveValue(code,'unemployment','macroData.unemployment');
+      const unemploymentHistory = (data().indicatorHistory && data().indicatorHistory[code] && data().indicatorHistory[code].unemployment) || [];
+      const unemploymentRising = unemploymentHistory.length > 1 && unemployment !== null
+        ? unemployment > unemploymentHistory[unemploymentHistory.length-2].value : null;
+      const compositePmi = liveValue(code,'composite_pmi','macroData.compositePmi');
+      const pmiExpansion = compositePmi === null ? null : compositePmi >= 50;
       const inflationHigh = cpi > 2;
       const growthStrong = gdp > 1;
       let regime = 'Mixed / transition';
       if (growthStrong && inflationHigh && cpiRising === true) regime = 'Reflationary pressure';
       else if (!growthStrong && inflationHigh && cpiRising === true) regime = 'Stagflation risk';
-      else if (growthStrong && !inflationHigh) regime = 'Goldilocks-like';
-      else if (!growthStrong && !inflationHigh) regime = 'Disinflation / weak growth';
+      else if (growthStrong && !inflationHigh && cpiRising !== true) regime = 'Goldilocks-like';
+      else if (!growthStrong && !inflationHigh && cpiRising !== true) regime = 'Disinflation / weak growth';
+      const signals = [cpiRising, gdpImproving, unemploymentRising === null ? null : !unemploymentRising, pmiExpansion]
+        .filter(value => value !== null);
+      const agreement = signals.length ? signals.filter(Boolean).length / signals.length : null;
+      const confidence = signals.length ? Math.round(signals.length / 4 * 100) : 0;
+      const transition = (cpiRising === true && gdpImproving === false) ||
+        (cpiRising === false && gdpImproving === true) ||
+        (unemploymentRising === true && gdpImproving === true);
+      const confidenceLabel = confidence >= 75 ? 'High evidence coverage' :
+        confidence >= 50 ? 'Moderate evidence coverage' : 'Low evidence coverage';
+      const transitionText = transition
+        ? 'Transition watch: inflation, growth and labour signals are diverging.'
+        : 'No strong cross-indicator divergence detected from available series.';
       html += '<div class="ma-card"><h3>' + code + ' · ' + esc(NAMES[code]) + '</h3>' +
         '<div class="ma-regime">' + esc(regime) + '</div><div class="ma-two-values"><span>CPI ' + fmt(cpi) + '%</span><span>GDP ' + fmt(gdp) + '%</span></div>' +
         '<p class="ma-note">CPI ' + (cpiRising === null ? 'trend not yet available' : cpiRising ? 'above prior observation' : 'not above prior observation') +
-        '; GDP ' + (gdpImproving === null ? 'trend not yet available' : gdpImproving ? 'above prior observation' : 'not above prior observation') + '.</p></div>';
+        '; GDP ' + (gdpImproving === null ? 'trend not yet available' : gdpImproving ? 'above prior observation' : 'not above prior observation') + '.</p>' +
+        '<div class="ma-two-values"><span>Evidence coverage</span><b>' + confidence + '% · ' + signals.length + '/4 inputs</b></div>' +
+        '<p class="ma-note">' + confidenceLabel + '. Coverage is not a statistical probability of the regime being correct; it measures how many of four source-verified inputs are available.' +
+        (agreement === null ? '' : ' Directional agreement among available inputs: ' + Math.round(agreement*100) + '%.') + '</p>' +
+        '<p class="ma-note">' + esc(transitionText) + '</p></div>';
     });
     html += '</div>';
     html += panelTitle('Intermarket monitor', 'Live market quotes appear only when the market-data feed is configured and has returned a valid quote.');
