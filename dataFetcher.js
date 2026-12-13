@@ -231,18 +231,8 @@ async function refreshLiveData(data) {
     updatedIndicators++;
   }
 
-  const gold = await runFeed('Twelve Data gold quote', async () => ({
-    value: await fetchTwelveDataPrice('XAU/USD'),
-    period: null,
-    retrievedAt: new Date().toISOString(),
-    source: 'Twelve Data', sourceUrl: 'https://twelvedata.com/docs'
-  }));
-  if (gold && Number.isFinite(gold.value)) {
-    data.commodities = data.commodities || {};
-    data.commodities.gold = { price: gold.value, symbol: 'XAU/USD', updated: new Date().toISOString() };
-    if (data.topStats && data.topStats.gold) data.topStats.gold.value = gold.value;
-    updatedIndicators++;
-  }
+  // All Twelve Data quotes, including XAU/USD, are handled by the extended market feed.
+
 
   const freshnessChecks = [
     ['BIS policy rates', 'policy_rate', policy],
