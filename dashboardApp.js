@@ -122,6 +122,27 @@
   function currentQuotes() {
     return Object.entries(quoteList()).filter(([,q]) => q && typeof q.price === 'number');
   }
+  function dailyFxStrength() {
+    const pairs = [
+      ['EUR/USD','EUR','USD'],['GBP/USD','GBP','USD'],['USD/JPY','USD','JPY'],
+      ['USD/CHF','USD','CHF'],['USD/CAD','USD','CAD'],['AUD/USD','AUD','USD'],
+      ['NZD/USD','NZD','USD'],['USD/SEK','USD','SEK'],['USD/NOK','USD','NOK']
+    ];
+    const totals = {}, counts = {};
+    pairs.forEach(([symbol,base,quote]) => {
+      const item = quoteList()[symbol];
+      if (!item || typeof item.percentChange !== 'number' || !Number.isFinite(item.percentChange)) return;
+      totals[base] = (totals[base] || 0) + item.percentChange;
+      counts[base] = (counts[base] || 0) + 1;
+      totals[quote] = (totals[quote] || 0) - item.percentChange;
+      counts[quote] = (counts[quote] || 0) + 1;
+    });
+    const values = Object.keys(totals).map(code => ({
+      code, change: totals[code] / counts[code], pairs: counts[code]
+    })).sort((a,b) => b.change-a.change);
+    return { values, pairCoverage: pairs.filter(([symbol]) => quoteList()[symbol] &&
+      typeof quoteList()[symbol].percentChange === 'number').length };
+  }
   function shell() {
     const oldTop = document.querySelector('#dashboardContainer > .top-bar');
     const oldTabs = document.querySelector('#dashboardContainer > .tabs');
@@ -193,24 +214,37 @@
     if (health.status === 'healthy') messages.push('All core feeds currently report complete coverage. Check each indicator’s observation period because official releases are not real-time.');
     else if (health.status === 'partial') messages.push('Core coverage is partial. Some country or indicator readings are missing or stale; review Data Quality before drawing cross-country conclusions.');
     else messages.push('Core data health is not confirmed. Figures without LIVE labels are withheld from this terminal.');
-    const strongest = q.filter(([symbol]) => /^(EUR|GBP|AUD|NZD)\/USD$/.test(symbol) || /^USD\/(JPY|CHF|CAD|SEK|NOK)$/.test(symbol));
-    if (strongest.length) messages.push('Market quote feed has returned ' + strongest.length + ' G10 USD-pair quotes. Relative strength is shown only where a dated quote and change are present in FX & Positioning.');
-    else messages.push('No verified broad G10 spot-quote set is available yet; the terminal will not guess the strongest or weakest currency.');
+    const strength = dailyFxStrength();
+    if (strength.pairCoverage >= 7 && strength.values.length >= 7) {
+      const top = strength.values.slice(0,2).map(row => row.code).join(' / ');
+      const bottom = strength.values.slice(-2).reverse().map(row => row.code).join(' / ');
+      messages.push('Daily USD-cross proxy: relatively strongest ' + top + '; relatively weakest ' + bottom +
+        '. Based on ' + strength.pairCoverage + ' of 9 provider pairs, not a broad trade-weighted currency index.');
+    } else {
+      messages.push('No sufficiently complete USD-cross quote set is available for a relative FX-strength ranking; no strongest/weakest currencies are inferred.');
+    }
     if (data().centralBankAnalysisHealth && data().centralBankAnalysisHealth.status) {
       messages.push('Central-bank statement analysis status: ' + data().centralBankAnalysisHealth.status + '. Open Rates & Yields for available source-linked notes.');
     }
     html += '<div class="ma-brief-grid">' + messages.map((message,i) =>
       '<div class="ma-brief"><span class="ma-brief-num">0' + (i+1) + '</span><p>' + esc(message) + '</p></div>').join('') + '</div>';
+    const strength = dailyFxStrength();
+    if (strength.pairCoverage >= 7 && strength.values.length >= 7) {
+      html += panelTitle('Daily FX strength · USD-cross proxy', 'Average daily percentage moves implied by nine G10/USD pairs where available. This is not an independent broad currency index.');
+      html += '<div class="ma-kpi-grid">' + strength.values.map((row,index) =>
+        kpi(row.code, (row.change>0?'+':'')+fmt(row.change,2)+'%', index===0?'Strongest observed proxy':index===strength.values.length-1?'Weakest observed proxy':row.pairs+' pair exposure')
+      ).join('') + '</div>';
+    }
 
-    html += panelTitle('G10 macro snapshot', 'Only indicators with verified source metadata are displayed as numbers. Select an indicator for its explainer and history.');
-    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Economy</th><th>Policy rate</th><th>Headline CPI / HICP</th><th>Real GDP YoY</th><th>Unemployment</th><th>10Y yield</th></tr></thead><tbody>';
+    html += panelTitle('G10 policy-rate snapshot', 'Policy rates are the only macro indicator shown as a direct G10 side-by-side comparison. Other indicators open in their own country context.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Economy</th><th>Central bank</th><th>Policy rate</th><th>Source status</th></tr></thead><tbody>';
+    const policyBanks = {USD:'Federal Reserve',EUR:'European Central Bank',GBP:'Bank of England',JPY:'Bank of Japan',CAD:'Bank of Canada',AUD:'Reserve Bank of Australia',NZD:'Reserve Bank of New Zealand',CHF:'Swiss National Bank',SEK:'Sveriges Riksbank',NOK:'Norges Bank'};
     CODES.forEach(code => {
+      const meta = metaFor(code,'policy_rate');
       html += '<tr><td><strong>' + code + '</strong><small>' + esc(NAMES[code]) + '</small></td>' +
+        '<td>' + esc(policyBanks[code]) + '</td>' +
         '<td>' + metricCell(code,'policy_rate','rate','%') + '</td>' +
-        '<td>' + metricCell(code,'cpi_yoy','macroData.cpi_yoy','%') + '</td>' +
-        '<td>' + metricCell(code,'gdp_growth','macroData.gdpGrowth','%') + '</td>' +
-        '<td>' + metricCell(code,'unemployment','macroData.unemployment','%') + '</td>' +
-        '<td>' + metricCell(code,'yield_10y','yieldCurve.10Y','%') + '</td></tr>';
+        '<td>' + statusTag(meta && meta.status) + sourceBlock(meta) + '</td></tr>';
     });
     html += '</tbody></table></div>';
 
@@ -354,17 +388,22 @@
     return html;
   }
   function renderRates() {
-    let html = panelTitle('Policy rates · G10 comparison', 'This is the only indicator with the requested side-by-side G10 comparison. Rate differentials are calculated only when both current rates are verified.');
-    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Currency</th><th>Central bank</th><th>Policy rate</th><th>10Y nominal yield</th><th>2Y yield</th></tr></thead><tbody>';
+    let html = panelTitle('Policy rates · G10 comparison', 'Policy rate is the only metric compared side by side across G10. Differentials are calculated only when both current rates are verified.');
+    html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Currency</th><th>Central bank</th><th>Policy rate</th><th>Source status</th></tr></thead><tbody>';
     const banks = {USD:'Federal Reserve',EUR:'European Central Bank',GBP:'Bank of England',JPY:'Bank of Japan',CAD:'Bank of Canada',AUD:'Reserve Bank of Australia',NZD:'Reserve Bank of New Zealand',CHF:'Swiss National Bank',SEK:'Sveriges Riksbank',NOK:'Norges Bank'};
     CODES.forEach(code => {
-      const y2Key = code === 'USD' ? 'yield_2y' : 'yield_2y';
+      const meta = metaFor(code,'policy_rate');
       html += '<tr><td><strong>' + code + '</strong></td><td>' + esc(banks[code]) + '</td>' +
-        '<td>' + metricCell(code,'policy_rate','rate','%') + '</td>' +
-        '<td>' + metricCell(code,'yield_10y','yieldCurve.10Y','%') + '</td>' +
-        '<td>' + metricCell(code,y2Key,'yieldCurve.2Y','%') + '</td></tr>';
+        '<td>' + metricCell(code,'policy_rate','rate','%') + '</td><td>' + statusTag(meta && meta.status) + sourceBlock(meta) + '</td></tr>';
     });
     html += '</tbody></table></div>';
+    html += panelTitle('Government yields · selected economy', 'Choose one economy at a time. Yields retain their native provider frequency; unavailable 2Y observations are not filled with estimates.');
+    html += '<div class="ma-watch-controls"><label for="maYieldCountry" class="ma-muted">Economy</label><select id="maYieldCountry" class="ma-select">' +
+      CODES.map(code => '<option value="'+code+'"'+(code===selectedCurrency?' selected':'')+'>'+code+' · '+esc(NAMES[code])+'</option>').join('') +
+      '</select></div>';
+    html += '<div class="ma-grid">' +
+      '<div class="ma-card"><h3>'+selectedCurrency+' · 2Y government yield</h3>'+metricButton(selectedCurrency,'yield_2y','2Y nominal yield','yieldCurve.2Y','%')+'</div>' +
+      '<div class="ma-card"><h3>'+selectedCurrency+' · 10Y government yield</h3>'+metricButton(selectedCurrency,'yield_10y','10Y nominal yield','yieldCurve.10Y','%')+'</div></div>';
     html += panelTitle('G10 policy-rate differentials', 'A positive value means the base currency’s current policy rate is higher. This is not a market-implied forward rate.');
     html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Pair</th><th>Base policy rate</th><th>Quote policy rate</th><th>Difference</th></tr></thead><tbody>';
     [['EUR/USD','EUR','USD'],['GBP/USD','GBP','USD'],['USD/JPY','USD','JPY'],['USD/CHF','USD','CHF'],['AUD/USD','AUD','USD'],['NZD/USD','NZD','USD'],['USD/CAD','USD','CAD'],['EUR/JPY','EUR','JPY'],['GBP/JPY','GBP','JPY'],['AUD/JPY','AUD','JPY']].forEach(pair => {
@@ -534,7 +573,7 @@
     html += '<div class="ma-table-wrap"><table class="ma-table" id="maCalendarTable"><thead><tr><th>Local release time</th><th>Countdown</th><th>Currency</th><th>Release</th><th>Impact</th><th>Previous</th><th>Forecast</th><th>Actual</th></tr></thead><tbody>';
     events.slice().sort((a,b) => String(a.date).localeCompare(String(b.date))).forEach((event,i) => {
       html += '<tr data-impact="'+esc(event.impact||'')+'" data-currency="'+esc(event.currency||'')+'"><td>' + esc(toLocalDate(event.date,selectedTimezone)) +
-        '</td><td>' + esc(countdownLabel(event.date)) + '</td><td><strong>' + esc(event.currency || event.country || '—') + '</strong></td><td>' + esc(event.event || '—') +
+        '</td><td data-countdown="'+esc(event.date||'')+'">' + esc(countdownLabel(event.date)) + '</td><td><strong>' + esc(event.currency || event.country || '—') + '</strong></td><td>' + esc(event.event || '—') +
         '</td><td>' + esc(event.impact || '—') + '</td><td>' + esc(event.previous == null ? '—' : event.previous) +
         '</td><td>' + esc(event.forecast == null ? '—' : event.forecast) + '</td><td>' + esc(event.actual == null ? 'Pending' : event.actual) + '</td></tr>';
     });
@@ -625,6 +664,11 @@
     if (currency) currency.addEventListener('change',apply);
     const country = el('maCountrySelect');
     if (country) country.value = selectedCurrency;
+    const yieldCountry = el('maYieldCountry');
+    if (yieldCountry) yieldCountry.addEventListener('change', function () {
+      selectedCurrency = yieldCountry.value;
+      renderCurrentTab();
+    });
   }
   function chartSvg(rows) {
     if (!rows || rows.length < 2) return '<div class="ma-empty">Historical series not yet populated. The chart will expand as dated source observations are stored; no synthetic history is generated.</div>';
@@ -826,6 +870,11 @@
   window.removeMacroWatchlistPair=removeWatchlistPair;
 
   shell();
+  window.setInterval(function () {
+    document.querySelectorAll('[data-countdown]').forEach(function (cell) {
+      cell.textContent = countdownLabel(cell.getAttribute('data-countdown'));
+    });
+  }, 60000);
   const previousRender=window.renderAllTabs;
   if (typeof previousRender==='function') {
     window.renderAllTabs=function() {
