@@ -340,6 +340,7 @@ async function fetchFred(data) {
       usd.yieldCurve[keyName] = row.value;
       writeMeta(data, 'USD', 'yield_' + keyName.toLowerCase(), {
         value: row.value, period: row.period, frequency: 'Daily',
+        history: series[id].slice(0,240).reverse().map(item => ({period:item.date,value:Number(item.value)})),
         source: 'U.S. Treasury daily par yield curve, via FRED',
         sourceUrl: 'https://fred.stlouisfed.org/',
         definition: 'Daily nominal U.S. Treasury par yield, percent per annum.', unit: '%'
@@ -354,6 +355,7 @@ async function fetchFred(data) {
       usd.realYields[target] = row.value;
       writeMeta(data, 'USD', keyName, {
         value: row.value, period: row.period, frequency: 'Daily',
+        history: series[id].slice(0,240).reverse().map(item => ({period:item.date,value:Number(item.value)})),
         source: 'U.S. Treasury / Federal Reserve Bank of St. Louis FRED',
         sourceUrl: 'https://fred.stlouisfed.org/',
         definition: id.startsWith('DFII') ? 'Inflation-protected Treasury market real yield, percent per annum.' : 'Treasury market breakeven inflation rate; includes inflation-risk and liquidity premia, not a pure expected-inflation forecast.',
@@ -362,20 +364,38 @@ async function fetchFred(data) {
     }
   }
 
+  function pceHistory(seriesId, mode) {
+    const ascending = series[seriesId].slice().reverse();
+    const output = [];
+    ascending.forEach((row, index) => {
+      const value = Number(row.value);
+      let base = null;
+      if (mode === 'mom') base = ascending[index - 1] || null;
+      else {
+        const date = new Date(row.date + 'T00:00:00Z');
+        date.setUTCFullYear(date.getUTCFullYear() - 1);
+        const target = date.toISOString().slice(0,7);
+        base = ascending.find(candidate => candidate.date.slice(0,7) === target) || null;
+      }
+      if (!base || Number(base.value) === 0) return;
+      const change = (value / Number(base.value) - 1) * 100;
+      if (Number.isFinite(change)) output.push({period:row.date.slice(0,7),value:change});
+    });
+    return output;
+  }
   function yoy(seriesId) {
     const rows = series[seriesId];
     const newest = rows[0];
-    const date = new Date(newest.date + 'T00:00:00Z');
-    const previousYear = new Date(date);
-    previousYear.setUTCFullYear(previousYear.getUTCFullYear() - 1);
-    const target = previousYear.toISOString().slice(0, 7);
-    const base = rows.find(row => row.date.slice(0, 7) === target);
     const previous = rows[1];
+    const hist = pceHistory(seriesId, 'yoy');
+    const momHist = pceHistory(seriesId, 'mom');
     return {
       latest: Number(newest.value),
       period: newest.date.slice(0, 7),
-      yoy: base ? (Number(newest.value) / Number(base.value) - 1) * 100 : null,
-      mom: previous ? (Number(newest.value) / Number(previous.value) - 1) * 100 : null
+      yoy: hist.length ? hist[hist.length - 1].value : null,
+      mom: momHist.length ? momHist[momHist.length - 1].value : null,
+      historyYoy: hist,
+      historyMom: momHist
     };
   }
   if (usd) {
@@ -387,24 +407,24 @@ async function fetchFred(data) {
       writeMeta(data, 'USD', 'pce_yoy', { value: pce.yoy, period: pce.period, frequency: 'Monthly',
         source: 'U.S. Bureau of Economic Analysis PCE price index, via FRED',
         sourceUrl: 'https://www.bea.gov/data/personal-consumption-expenditures-price-index',
-        definition: 'Headline PCE price index, year-over-year percentage change calculated from monthly index levels.', unit: '%' });
+        definition: 'Headline PCE price index, year-over-year percentage change calculated from monthly index levels.', unit: '%', history: pce.historyYoy });
       usd.macroData.pce_mom = pce.mom;
       if (Number.isFinite(pce.mom)) writeMeta(data, 'USD', 'pce_mom', { value: pce.mom, period: pce.period,
         frequency: 'Monthly', source: 'U.S. Bureau of Economic Analysis PCE price index, via FRED',
         sourceUrl: 'https://www.bea.gov/data/personal-consumption-expenditures-price-index',
-        definition: 'Headline PCE price index, month-over-month percentage change calculated from monthly index levels.', unit: '%' });
+        definition: 'Headline PCE price index, month-over-month percentage change calculated from monthly index levels.', unit: '%', history: pce.historyMom });
     }
     if (Number.isFinite(core.yoy)) {
       usd.macroData.core_pce_yoy = core.yoy;
       writeMeta(data, 'USD', 'core_pce_yoy', { value: core.yoy, period: core.period, frequency: 'Monthly',
         source: 'U.S. Bureau of Economic Analysis PCE price index excluding food and energy, via FRED',
         sourceUrl: 'https://www.bea.gov/data/personal-consumption-expenditures-price-index',
-        definition: 'Core PCE price index, year-over-year percentage change calculated from monthly index levels.', unit: '%' });
+        definition: 'Core PCE price index, year-over-year percentage change calculated from monthly index levels.', unit: '%', history: core.historyYoy });
       usd.macroData.core_pce_mom = core.mom;
       if (Number.isFinite(core.mom)) writeMeta(data, 'USD', 'core_pce_mom', { value: core.mom, period: core.period,
         frequency: 'Monthly', source: 'U.S. Bureau of Economic Analysis PCE price index excluding food and energy, via FRED',
         sourceUrl: 'https://www.bea.gov/data/personal-consumption-expenditures-price-index',
-        definition: 'Core PCE price index, month-over-month percentage change calculated from monthly index levels.', unit: '%' });
+        definition: 'Core PCE price index, month-over-month percentage change calculated from monthly index levels.', unit: '%', history: core.historyMom });
     }
     const claims = { initial: latest('ICSA'), continuing: latest('CCSA') };
     usd.labour = usd.labour || {};
@@ -414,7 +434,8 @@ async function fetchFred(data) {
       writeMeta(data, 'USD', keyName, { value: row.value, period: row.period, frequency: 'Weekly',
         source: 'U.S. Department of Labor unemployment insurance claims, via FRED',
         sourceUrl: 'https://fred.stlouisfed.org/',
-        definition: keyName === 'initial_claims' ? 'Seasonally adjusted initial unemployment insurance claims.' : 'Seasonally adjusted continuing unemployment insurance claims.', unit: 'claims' });
+        definition: keyName === 'initial_claims' ? 'Seasonally adjusted initial unemployment insurance claims.' : 'Seasonally adjusted continuing unemployment insurance claims.',
+        unit: 'claims', history: series[keyName === 'initial_claims' ? 'ICSA' : 'CCSA'].slice(0,240).reverse().map(item => ({period:item.date,value:Number(item.value)})) });
     }
   }
   const periods = ids.map(id => series[id][0].date).sort();
@@ -600,7 +621,11 @@ async function refreshExtendedData(data) {
     run('Finnhub forex news', () => fetchFinnhubNews(data))
   ]);
 
-  data.extendedDataHealth = { status: failures.length ? 'partial' : 'ok', feeds, failures, lastRun: isoNow() };
+  const notConfigured = Object.entries(feeds).filter(([,feed]) => feed && feed.status === 'not_configured').map(([name]) => name);
+  data.extendedDataHealth = {
+    status: failures.length || notConfigured.length ? 'partial' : 'ok',
+    feeds, failures, notConfigured, lastRun: isoNow()
+  };
   if (data.liveDataHealth) {
     data.liveDataHealth.feeds = Object.assign({}, data.liveDataHealth.feeds || {}, feeds);
     data.liveDataHealth.extended = data.extendedDataHealth;
