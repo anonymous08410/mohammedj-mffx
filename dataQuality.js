@@ -259,6 +259,7 @@
         if (live.usTreasury && feedReady('FRED US macro and Treasury')) merged.usTreasury = live.usTreasury;
         if (live.marketData && feedReady('Twelve Data market quotes')) merged.marketData = live.marketData;
         if (live.cotData && feedReady('CFTC COT positioning')) merged.cotData = live.cotData;
+        if (live.legacyCotData && feedReady('CFTC COT positioning')) merged.legacyCotData = live.legacyCotData;
         if (live.calendarData && feedReady('FMP economic calendar')) {
             merged.calendarData = live.calendarData;
             merged.calendarMeta = live.calendarMeta || {};
