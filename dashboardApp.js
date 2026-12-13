@@ -298,9 +298,12 @@
     });
     html += '</tbody></table></div>';
     html += '<div class="ma-two-col">';
-    html += card('United States · BLS labour releases',
-      '<p class="ma-note">US payrolls, unemployment, participation, employment-population ratio, average hourly earnings, weekly hours and JOLTS openings, hires, quits and layoffs are sourced from BLS when the feed is available.</p>' +
-      '<p class="ma-note">ADP employment is a private survey and is not included until a licensed/verified data source is connected. It is not inferred from NFP.</p>');
+    html += card('United States · BLS household survey and payrolls',
+      metricButton('USD','us_unemployment_cps','CPS unemployment','labour.usUnemploymentCps','%') +
+      metricButton('USD','us_participation_cps','CPS participation','labour.usParticipationCps','%') +
+      metricButton('USD','us_employment_population_ratio_cps','CPS employment-population ratio','labour.cpsEmploymentPopulationRatio','%') +
+      '<p class="ma-note">US nonfarm payrolls are from the establishment survey; unemployment and CPS participation are from the household survey. They measure different populations and are not interchangeable.</p>' +
+      '<p class="ma-note">ADP is a separately produced private-sector estimate. It remains unavailable until a licensed/verified feed is connected; it is never inferred from BLS payrolls.</p>');
     html += card('Cross-country comparability',
       '<p class="ma-note">OECD harmonised unemployment and participation series improve comparability, but reporting frequency, age bands and national definitions still differ. Read each observation’s metadata before comparing.</p>');
     html += '</div>';
@@ -553,9 +556,9 @@
     };
     const diff=actual-forecast;
     if (Math.abs(diff)<0.000001) return {label:'In line / mixed',text:'The actual matched the forecast. Market reaction depends on positioning, revisions and the details of the release.'};
-    const inverse=['unemployment','initial_claims','continuing_claims','layoffs'];
+    const inverse=['unemployment','us_unemployment_cps','initial_claims','continuing_claims','layoffs'];
     const positive=(inverse.includes(type) ? diff<0 : diff>0);
-    if (type==='cpi_yoy'||type==='pce_yoy'||type==='core_pce_yoy'||type==='core_inflation') {
+    if (['cpi_yoy','pce_yoy','pce_mom','core_pce_yoy','core_pce_mom','core_inflation'].includes(type)) {
       return {label:positive?'Hawkish inflation surprise':'Dovish inflation surprise',
         text:positive?'A hotter print can lift expected policy rates and support the currency initially, but a supply-driven inflation shock can also hurt growth.':'A cooler print can reduce expected policy rates and weigh on the currency; a broad disinflation trend may also improve real incomes and growth.'};
     }
@@ -611,16 +614,18 @@
     const meta=d.metadata || {};
     const val=d.actual;
     const previous=d.previous && d.previous.value;
+    const release=d.releaseComparison || null;
+    const releaseActual=d.releaseActual==null?null:Number(d.releaseActual);
     const forecast=d.forecast==null?null:Number(d.forecast);
-    const scenario=impactScenario(s.key, val, forecast);
+    const scenario=impactScenario(s.key, releaseActual, forecast);
     let rows=(d.history||[]).slice();
     const months=s.months===240?240:s.months;
-    if (months && months<240) rows=rows.slice(-months);
     const historyTrend=rows.length>1 ? (rows[rows.length-1].value>rows[rows.length-2].value?'Above prior observation':'Below / equal to prior observation') : 'Not enough history yet';
     let html='<div class="ma-kpi-grid">' +
       kpi('Latest observation',val==null?'—':fmt(val)+(meta.unit==='%'?'%':''),meta.period||'No observation period')+
-      kpi('Previous stored point',previous==null?'—':fmt(previous),d.previous && d.previous.period || 'No earlier point')+
-      kpi('Forecast',forecast==null?'—':fmt(forecast),'Provider calendar estimate')+
+      kpi('Latest release actual',releaseActual==null?'—':fmt(releaseActual),release ? (release.event+' · '+release.date) : 'No matched published release')+
+      kpi('Release forecast',forecast==null?'—':fmt(forecast),release ? 'Same release as the reported actual' : 'No matched release forecast')+
+      kpi('Previous reading',release && release.previous!=null ? String(release.previous) : (previous==null?'—':fmt(previous)),release ? 'Previous value from the release calendar' : (d.previous && d.previous.period || 'No earlier observation'))+
       kpi('Source status',String(d.sourceStatus||'unverified').toUpperCase(),meta.frequency||'Frequency unavailable')+'</div>';
     html+='<div class="ma-explain-grid">' +
       '<section><h4>What is it?</h4><p>'+esc(d.what_is_this||'See the source definition below.')+'</p></section>' +
@@ -628,7 +633,10 @@
       '<section><h4>Why it can decrease</h4><p>'+esc(d.why_decrease||'See the official series notes.')+'</p></section>' +
       '<section><h4>Economic and policy impact</h4><p>'+esc(d.typical_impact||'Market impact depends on the surprise and central-bank reaction function.')+'</p></section>' +
       '<section><h4>Forex interpretation</h4><p>'+esc(d.forex_note||'Compare the surprise with relative policy expectations and other macro indicators.')+'</p></section></div>';
-    html+='<div class="ma-section-title">Actual vs forecast vs previous</div><div class="ma-callout"><strong>'+esc(scenario.label)+'</strong><p>'+esc(scenario.text)+'</p></div>';
+    html+='<div class="ma-section-title">Latest release · actual vs forecast vs previous</div><div class="ma-callout"><strong>'+esc(scenario.label)+'</strong><p>'+esc(scenario.text)+'</p>' +
+      (release ? '<p class="ma-note">Release: '+esc(release.event)+' · '+esc(release.date)+' · Previous: '+esc(release.previous==null?'—':release.previous)+' · Actual: '+esc(release.actual==null?'—':release.actual)+' · Forecast: '+esc(release.forecast==null?'—':release.forecast)+'</p>' :
+      '<p class="ma-note">A calendar release with matching actual and forecast has not been received. No release surprise is calculated from unrelated periods.</p>') + '</div>';
+    if (d.nextRelease) html+='<div class="ma-empty">Next scheduled release: <strong>'+esc(d.nextRelease.event)+'</strong> · '+esc(d.nextRelease.date)+' · Forecast '+esc(d.nextRelease.forecast==null?'—':d.nextRelease.forecast)+'.</div>';
     html+='<div class="ma-section-title">Historical trend · '+esc(historyTrend)+'</div>' +
       '<div class="ma-watch-controls">'+TIMEFRAMES.map(tf=>'<button class="ma-time-button'+(Number(tf[0])===s.months?' active':'')+
         '" onclick="changeMacroHistory('+tf[0]+')">'+tf[1]+'</button>').join('')+'</div>' +
@@ -637,7 +645,9 @@
     html+='<div class="ma-section-title">Conditional forex pair impact</div>'+pairImpactRows(s.code,scenario.label.includes('Positive')||scenario.label.includes('Hawkish')?'positive':
       scenario.label.includes('Negative')||scenario.label.includes('Dovish')?'negative':'mixed');
     html+='<div class="ma-section-title">Historical market reaction after similar releases</div>' +
-      '<div class="ma-empty">1-hour and 24-hour post-release price reactions require a timestamped economic-event archive matched to intraday FX candles. This dataset is not connected yet, so historical reactions are not fabricated.</div>';
+      '<p class="ma-note">When a past calendar release and provider intraday candles are available, this retrieves measured 1-hour and 24-hour moves for relevant pairs. It is an observed association, not proof that the release caused the move.</p>' +
+      '<button class="ma-button" onclick="loadMacroEventReactions()">Load historical FX reactions</button>' +
+      '<div id="maReactionOutput" class="ma-empty">Historical reaction data is loaded only when requested. It requires past calendar events and a Twelve Data plan with hourly history.</div>';
     html+='<div class="ma-source-line">'+statusTag(meta.status)+' '+sourceBlock(meta)+
       '<p class="ma-note">Retrieved: '+esc(meta.retrievedAt?new Date(meta.retrievedAt).toLocaleString():'Not recorded')+
       ' · The publication/reference period can be older than the retrieval time.</p></div>';
@@ -645,6 +655,32 @@
     el('maModalTitle').textContent=(d.label||s.key.replace(/_/g,' '))+' · '+s.code;
     el('maModalSubtitle').textContent='Definition, drivers, market interpretation and source provenance';
     el('maModalBody').innerHTML=html;
+  }
+  async function loadMacroEventReactions() {
+    if (!modalState) return;
+    const target=el('maReactionOutput');
+    if (target) target.innerHTML='Loading historical hourly FX candles…';
+    try {
+      const url=API_BASE+'/api/event-reactions?type='+encodeURIComponent(modalState.key)+'&currency='+encodeURIComponent(modalState.code);
+      const response=await fetch(url);
+      const result=await response.json().catch(()=>({}));
+      if (!response.ok) throw new Error(result.reason || result.error || ('HTTP '+response.status));
+      if (!result.results || !result.results.length) {
+        if (target) target.innerHTML='<div class="ma-empty">'+esc(result.note || 'No matched past event reactions are available.')+'</div>';
+        return;
+      }
+      let html='<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Release</th><th>Pair</th><th>1h move</th><th>24h move</th><th>Release</th></tr></thead><tbody>';
+      result.results.forEach(item=>{
+        html+='<tr><td>'+esc(item.event||'—')+'<small>'+esc(item.releaseDate||'')+'</small></td><td><strong>'+esc(item.symbol||'—')+'</strong></td>'+
+          '<td>'+(item.error?'<span class="ma-muted">'+esc(item.error)+'</span>':esc(fmt(item.pips1h,1)+' pips · '+fmt(item.percent1h,2)+'%'))+'</td>'+
+          '<td>'+(item.error?'<span class="ma-muted">—</span>':esc(fmt(item.pips24h,1)+' pips · '+fmt(item.percent24h,2)+'%'))+'</td>'+
+          '<td>'+esc(item.releaseActual==null?'—':item.releaseActual)+' / '+esc(item.releaseForecast==null?'—':item.releaseForecast)+'</td></tr>';
+      });
+      html+='</tbody></table></div><p class="ma-note">'+esc(result.note||'')+' · '+esc(result.source||'')+'</p>';
+      if(target) target.innerHTML=html;
+    } catch(error) {
+      if(target) target.innerHTML='<div class="ma-empty">'+esc(error.message)+' · Configure the required history feed and try again.</div>';
+    }
   }
   function closeMacroModal() {
     if (el('maModal')) el('maModal').classList.remove('open');
@@ -692,6 +728,7 @@
   window.openMacroIndicator=openMacroIndicator;
   window.closeMacroModal=closeMacroModal;
   window.changeMacroHistory=changeMacroHistory;
+  window.loadMacroEventReactions=loadMacroEventReactions;
   window.addMacroWatchlistPair=addWatchlistPair;
   window.removeMacroWatchlistPair=removeWatchlistPair;
 
