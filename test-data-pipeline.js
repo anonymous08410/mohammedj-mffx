@@ -22,6 +22,7 @@ function csv(headers, rows) {
 }
 
 let failGDP = false;
+let omitJPYFromCPI = false;
 global.fetch = async function (url) {
   if (url.includes('WS_CBPOL')) {
     return response(csv(
@@ -32,7 +33,7 @@ global.fetch = async function (url) {
   if (url.includes('DF_PRICES_ALL') && url.includes('.M.')) {
     return response(csv(
       'REF_AREA,TIME_PERIOD,OBS_VALUE',
-      ['USA','EA','GBR','JPN','CAN','CHE','SWE','NOR'].map(area => area + ',2026-11,2.5')
+      ['USA','EA','GBR','JPN','CAN','CHE','SWE','NOR'].filter(area => !(omitJPYFromCPI && area === 'JPN')).map(area => area + ',2026-11,2.5')
     ));
   }
   if (url.includes('DF_PRICES_ALL') && url.includes('.Q.')) {
@@ -114,7 +115,15 @@ async function main() {
   assert.equal(data.g10Data.USD.yieldCurve['10Y'], 3.8);
   assert.equal(data.centralBanks.length, 10);
 
+  // An individual country missing from a source response must be marked STALE.
+  omitJPYFromCPI = true;
+  const countryPartial = await refreshLiveData(data);
+  assert.equal(countryPartial.status, 'partial');
+  assert.equal(countryPartial.countryCoverage['OECD headline CPI'].countriesUpdated, 9);
+  assert.equal(data.indicatorMeta.JPY.cpi_yoy.status, 'stale');
+
   // A feed outage must not silently promote the previous observation to LIVE.
+  omitJPYFromCPI = false;
   failGDP = true;
   const partial = await refreshLiveData(data);
   assert.equal(partial.status, 'partial');
@@ -123,7 +132,7 @@ async function main() {
   assert.equal(data.indicatorMeta.USD.gdp_growth.period, '2026-Q3');
 
   fs.rmSync(process.env.DATA_SNAPSHOT_DIR, { recursive: true, force: true });
-  process.stdout.write('PASS: G10 coverage, source periods, SEK/NOK creation, 10Y yields, and stale-feed failure handling.\n');
+  process.stdout.write('PASS: G10 coverage, source periods, SEK/NOK creation, 10Y yields, partial-country handling, and stale-feed failure handling.\n');
 }
 
 main().catch(error => {
