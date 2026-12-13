@@ -27,7 +27,7 @@ function csv(headers, rows) {
 let failGDP = false;
 let omitJPYFromCPI = false;
 global.fetch = async function (url, options) {
-  if (String(url).includes('api.bls.gov/publicAPI/v2/timeseries/data/')) {
+  if (String(url).includes('api.bls.gov/publicAPI/v1/timeseries/data/') || String(url).includes('api.bls.gov/publicAPI/v2/timeseries/data/')) {
     const request = JSON.parse(options.body);
     const series = request.seriesid.map(id => {
       const values = {
@@ -51,6 +51,10 @@ global.fetch = async function (url, options) {
   if (String(url).includes('DF_IALFS_LF_WAP_Q')) {
     return response(csv('REF_AREA,TIME_PERIOD,OBS_VALUE',
       areas.map(area => area + ',2026-Q3,64.5')));
+  }
+  if (String(url).includes('DF_IALFS_EMP_WAP_Q')) {
+    return response(csv('REF_AREA,TIME_PERIOD,OBS_VALUE',
+      areas.map(area => area + ',2026-Q3,60.5')));
   }
   if (String(url).includes('publicreporting.cftc.gov/resource/gpe5-46if.json')) {
     const names = ['U.S. DOLLAR INDEX','EURO FX','BRITISH POUND','JAPANESE YEN',
@@ -176,6 +180,9 @@ async function main() {
   assert.equal(data.indicatorMeta.USD.wage_growth.status, 'live');
   assert.equal(data.indicatorMeta.USD.job_openings.status, 'live');
   assert.equal(data.indicatorMeta.NOK.participation_rate.status, 'live');
+  assert.equal(data.indicatorMeta.NOK.employment_rate.status, 'live');
+  assert.equal(data.g10Data.NOK.labour.employmentRate, 60.5);
+  assert.equal(data.indicatorMeta.USD.us_unemployment_cps.status, 'live');
   assert.equal(data.cotData.USD.latest.leveragedNet, 2000);
   assert.equal(data.marketData.quotes['EUR/USD'].price, 1.2345);
   assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'not_configured');
