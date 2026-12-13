@@ -1,109 +1,112 @@
-# Deployment Guide — G10 Macro & Forex Dashboard
+# Deployment Guide — G10 Macro Intelligence Dashboard
 
-This repository contains a static GitHub Pages frontend and a separate Node.js backend. The frontend is `index.html`; it calls the backend URL configured in `API_URL` in that file.
+This repository contains a static frontend and a separate Node.js backend. The frontend loads the source-verified data API configured in \`dashboardApp.js\`.
 
 ## Requirements
 
-- Node.js 18 or later for the backend.
-- A GitHub account for the static frontend.
-- A Node hosting provider such as Render, Railway or a VPS for the API backend.
+- Node.js 18 or later.
+- GitHub Pages or another static host for the frontend.
+- Render, Railway, a VPS or another Node host for the API backend.
 
-## 1. Run the data-pipeline tests locally
+## 1. Test locally
 
-```bash
+\`\`\`bash
 npm install
 npm test
-```
+\`\`\`
 
-The tests use mocked source responses. They validate parsing, all-ten-country coverage, the SEK/NOK additions, source periods, 10-year yields, and stale status when a feed fails. They do not test third-party uptime or current upstream values.
+The test suite uses mocked provider responses. It validates parsing, G10 coverage, employment-rate/CPS data handling, CFTC Legacy/TFF parsing, indicator provenance and stale-feed behavior. It does not prove that third-party APIs are currently available or that your optional provider keys work.
 
-## 2. Configure the backend
+## 2. Configure provider credentials
 
-Copy `.env.example` to `.env` for local development.
+Copy \`.env.example\` to \`.env\` for local development, or add these values as environment variables in your backend host:
 
-Optional variables:
+| Variable | Purpose |
+|---|---|
+| \`FRED_API_KEY\` | U.S. PCE, Treasury/TIPS yields and unemployment claims |
+| \`BLS_API_KEY\` | Optional registered BLS v2 access with higher API limits |
+| \`TWELVEDATA_API_KEY\` | FX/asset quotes and on-demand hourly historical reactions |
+| \`FMP_API_KEY\` | Economic calendar |
+| \`FINNHUB_API_KEY\` | Forex news |
+| \`GEMINI_API_KEY\` | Optional statement summaries based on fetched official central-bank text |
+| \`PORT\` | Hosted backend port (usually injected by the host) |
+| \`DATA_SNAPSHOT_DIR\` | Optional persistent folder for daily snapshots |
 
-```env
-PORT=5000
-TWELVEDATA_API_KEY=
-GEMINI_API_KEY=
-DATA_SNAPSHOT_DIR=
-```
+BIS, OECD, Frankfurter and public CFTC data are fetched without private keys. BLS public API v1 works without registration but has lower request limits; a registered BLS v2 key is optional. Provider plan restrictions may limit calendar, news, quotes or intraday-history access.
 
-- BIS, OECD and Frankfurter data requests do not require API keys.
-- `TWELVEDATA_API_KEY` enables the optional XAU/USD price.
-- `GEMINI_API_KEY` enables central-bank statement summaries.
-- `DATA_SNAPSHOT_DIR` can point daily JSON snapshots to a persistent or temporary directory.
+Never commit real API keys to GitHub.
 
-Never commit actual keys to GitHub.
+## 3. Start the backend
 
-## 3. Start the backend locally
-
-```bash
+\`\`\`bash
 npm start
-```
+\`\`\`
 
-Check these endpoints:
+Check:
 
-- `http://localhost:5000/api/health`
-- `http://localhost:5000/api/dashboard`
+- \`http://localhost:5000/api/health\`
+- \`http://localhost:5000/api/dashboard\`
 
-The initial source refresh runs on startup; another refresh is scheduled every 30 minutes.
+The initial source refresh runs on startup. Market quotes and news are checked every 15 minutes; FRED and calendar hourly; OECD employment/participation and CFTC positioning every six hours; BLS labour twice daily. Core BIS/OECD macro feeds are polled by the main refresh cycle. Economic-statistics values still change only when their providers publish new observations.
 
 ## 4. Deploy the backend
 
 For Render or a similar Node host:
 
-1. Create a new Web Service from this GitHub repository.
+1. Create a Web Service from this repository.
 2. Use the repository root as the service root.
-3. Set the build command to `npm install`.
-4. Set the start command to `npm start`.
-5. Add optional environment variables described above.
-6. Deploy and wait for the service to report healthy.
+3. Set build command to \`npm install\`.
+4. Set start command to \`npm start\`.
+5. Add the selected provider credentials as environment variables.
+6. Deploy, then inspect \`/api/health\` and \`/api/dashboard\`.
 
-The host will usually inject `PORT`; do not hardcode the hosted port.
+A successful HTTP response does not mean all optional integrations are configured. The Data Quality workspace lists each feed's status and any errors.
 
-After deployment, verify `https://YOUR-BACKEND-URL/api/health` and `/api/dashboard`. A `healthy` result requires every core macro feed to return dated data for all ten currencies; `partial` and `degraded` indicate incomplete or failed coverage. Do not assume a successful HTTP response means every indicator is live.
+## 5. Configure the frontend API URL
 
-## 5. Point the frontend to the backend
+Set \`MACRO_API_BASE\` in the page environment if supported, or update the API base constant in \`dashboardApp.js\` to the deployed backend origin.
 
-In `index.html`, find the `API_URL` constant and set it to your deployed backend URL, for example:
+For local work, use \`http://localhost:5000\`.
 
-```js
-const API_URL = 'https://YOUR-BACKEND-URL';
-```
+## 6. Publish the frontend
 
-For local testing, set it to `http://localhost:5000`.
+1. Open repository **Settings → Pages**.
+2. Select the intended publication branch and folder.
+3. Save and wait for GitHub Pages to publish.
+4. Check the nine-tab terminal and Data Quality workspace.
 
-## 6. Deploy the frontend to GitHub Pages
+Publishing the static frontend does not deploy the backend unless the backend host has its own auto-deploy integration. Do not merge the draft upgrade PR or change the live branch until the branch has been reviewed and provider keys have been configured.
 
-1. In the repository, open **Settings → Pages**.
-2. Choose **Deploy from a branch**.
-3. Select the branch and folder containing `index.html` (typically `main` and `/ (root)`).
-4. Save and wait for GitHub Pages to publish.
-5. Open the published site and inspect the **Data Quality** tab.
+## Data coverage and known limits
 
-A frontend commit does not deploy or restart the backend unless the backend host is also configured for automatic deploys.
+| Indicator | Current automated coverage |
+|---|---|
+| Policy rates | BIS main policy rate, all 10 G10 |
+| CPI/HICP | OECD national headline CPI and euro-area HICP |
+| Unemployment | OECD harmonised monthly, 10 G10 |
+| Employment rate / participation | OECD harmonised quarterly series, 10 G10 |
+| U.S. labour | BLS CPS, NFP/payrolls, earnings, weekly hours and JOLTS series; ADP not connected |
+| GDP | OECD real GDP YoY, 10 G10 |
+| Nominal yields | OECD monthly 10Y, 10 G10; U.S. 2Y/10Y/30Y via FRED |
+| Real yields / breakevens | U.S. 5Y/10Y TIPS and breakevens via FRED |
+| PCE / Core PCE | U.S. BEA series via FRED |
+| COT | CFTC TFF plus Legacy, futures-only reports |
+| FX / intermarket quotes | Twelve Data; symbol coverage depends on plan |
+| Calendar | FMP economic releases; account-plan access applies |
+| News | Finnhub forex headlines |
+| Intraday release reaction | On-demand Twelve Data hourly candles; history-plan access applies |
 
-## 7. Validate after deployment
+The G10 2Y yield cells outside the U.S., market-implied policy-rate probabilities, ADP, and many country-specific CPI/PPI/wage/PMI series remain unavailable until a validated feed is configured. These fields are intentionally not populated with sample data.
 
-- The dashboard shows all ten G10 currencies, including SEK and NOK.
-- The **Data Quality** tab shows feed-level status, country coverage, source names, reference periods and errors.
-- Policy rate, headline CPI, unemployment, real GDP and 10-year government yield are the five core automated macro feeds.
-- Two-year yields, core inflation, PPI, wages, PMI, real yields, COT, calendar/news samples and example trading tools remain marked unverified/illustrative until a properly defined source is configured.
-- A failed refresh retains the last successfully sourced observation and marks it **STALE**, rather than presenting it as fresh.
-- The observation period is not the same as the retrieval timestamp. Official macro series are updated according to their own release calendars.
+Official CPI, labour, GDP and yield observations are published on their own schedules. Polling more frequently does not make them real-time.
 
-## Data providers and definitions
+## Troubleshooting
 
-| Data | Source | Definition |
-|---|---|---|
-| Policy rates | BIS Central Bank Policy Rates | Main policy instrument; BIS uses the middle of a target band where applicable unless instructed otherwise |
-| Inflation | OECD national CPI and OECD/Eurostat HICP | Euro-area HICP; national headline CPI elsewhere; AU/NZ quarterly |
-| Unemployment | OECD Monthly Unemployment Rates | Monthly, age 15+, both sexes, seasonally adjusted |
-| GDP | OECD Quarterly National Accounts | Real GDP year-over-year (GY) |
-| 10-year yields | OECD Financial Market | Monthly average of 10-year government bond yields |
-| FX reference rates | Frankfurter / ECB | Daily reference rates |
-| Gold quote | Twelve Data (optional) | XAU/USD quote |
+- Inspect \`/api/health\` and the Data Quality workspace.
+- \`LIVE\` means a dated source observation was received.
+- \`STALE\` means a previously verified value was retained after a feed failure.
+- \`UNVERIFIED\` means no validated observation is available for that metric.
+- Check provider credentials and plan permissions if a feed reports \`not_configured\`, \`error\` or \`partial\`.
+- Verify observation/reference periods as well as the retrieval time.
 
-Refresh polling is every 30 minutes; this does not make monthly/quarterly releases real-time. See the [README](./README.md) for current field coverage and source links.
+See [README.md](./README.md) for source definitions and complete feature notes.
