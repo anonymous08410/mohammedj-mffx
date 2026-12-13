@@ -249,6 +249,14 @@
         quote ? (quote.percentChange == null ? 'Source: Twelve Data' : fmt(quote.percentChange,2) + '% daily change · Twelve Data') : 'No verified quote');
     });
     html += '</div>';
+    html += panelTitle('Intermarket relationships', 'These are common macro channels, not fixed correlations or causal rules. Check the current data and regime before interpreting a move.');
+    html += '<div class="ma-grid">' +
+      card('US dollar and DXY','<p class="ma-note">A rising broad dollar often weighs on EUR/USD and other USD-quoted pairs, but relative rates, positioning and risk demand can override the usual relationship.</p>') +
+      card('Gold and real yields','<p class="ma-note">Higher real yields can increase the opportunity cost of holding non-yielding gold. Central-bank demand, currency risk and geopolitical flows can offset that pressure.</p>') +
+      card('Oil and commodity FX','<p class="ma-note">Higher crude can support the Canadian dollar through export income, while also raising imported energy costs and inflation elsewhere. The terms-of-trade channel is not one-way.</p>') +
+      card('Equities, VIX and safe havens','<p class="ma-note">A sharp VIX rise can coincide with defensive flows into USD, JPY or CHF, but funding stress and local policy expectations may produce different pair reactions.</p>') +
+      card('Credit spreads and financial conditions','<p class="ma-note">Widening high-yield or investment-grade spreads can signal tighter financial conditions and rising credit risk. Live credit-spread observations are not yet connected in this build.</p>') +
+      '</div>';
     return html;
   }
   function renderInflation() {
@@ -403,18 +411,49 @@
         ' · ' + esc(q.source || 'Market data') : 'No verified quote returned for this symbol.') + '</p></div>';
     });
     html += '</div>';
-    html += panelTitle('Institutional futures positioning · CFTC', 'CFTC Traders in Financial Futures, futures-only dataset; publication date and contract must remain visible.');
+    html += panelTitle('Institutional futures positioning · CFTC', 'CFTC TFF and Legacy reports, futures only. Positions are weekly snapshots from the prior Tuesday; report date and contract are shown.');
     const cot = data().cotData || {};
+    const legacyCot = data().legacyCotData || {};
     html += '<div class="ma-grid">';
     CODES.forEach(code => {
       const item = cot[code];
-      html += '<div class="ma-card"><h3>' + code + ' · ' + esc(item && item.contract || 'Contract not available') + '</h3>';
+      const legacy = legacyCot[code];
+      html += '<div class="ma-card"><h3>' + code + ' · TFF · ' + esc(item && item.contract || 'Contract not available') + '</h3>';
       if (item && item.latest) {
-        html += '<p class="ma-note">Report date: ' + esc(item.reportDate || item.latest.reportDate || '—') + '</p>' +
-          '<div class="ma-two-values"><span>Leveraged funds net: ' + fmt(item.latest.leveragedNet,0) + '</span>' +
-          '<span>Asset managers net: ' + fmt(item.latest.assetManagerNet,0) + '</span></div>' +
-          '<p class="ma-note">Source: CFTC TFF · futures only · <a class="ma-link" href="' + esc(item.sourceUrl || 'https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm') + '" target="_blank" rel="noopener">Open source</a></p>';
-      } else html += '<p class="ma-note">No verified contract observation yet. CFTC data is not a complete spot FX positioning measure.</p>';
+        const history = item.history || [];
+        const prev = history[1] || {};
+        const leveragedChange = typeof prev.leveragedNet === 'number' ? item.latest.leveragedNet - prev.leveragedNet : null;
+        const assetChange = typeof prev.assetManagerNet === 'number' ? item.latest.assetManagerNet - prev.assetManagerNet : null;
+        const dealerChange = typeof prev.dealerNet === 'number' ? item.latest.dealerNet - prev.dealerNet : null;
+        html += '<p class="ma-note">Report date: ' + esc(item.reportDate || item.latest.reportDate || '—') + ' · ' + history.length + ' weekly points</p>' +
+          '<div class="ma-two-values"><span>Leveraged funds net: <b>' + fmt(item.latest.leveragedNet,0) + '</b></span><span>Weekly change: <b>' + fmt(leveragedChange,0) + '</b></span></div>' +
+          '<div class="ma-two-values"><span>Asset managers net: <b>' + fmt(item.latest.assetManagerNet,0) + '</b></span><span>Weekly change: <b>' + fmt(assetChange,0) + '</b></span></div>' +
+          '<div class="ma-two-values"><span>Dealer net: <b>' + fmt(item.latest.dealerNet,0) + '</b></span><span>Weekly change: <b>' + fmt(dealerChange,0) + '</b></span></div>' +
+          '<p class="ma-note">Leveraged-fund positioning · last 52 reports</p>' +
+          chartSvg(history.slice().reverse().map(row=>({period:row.reportDate,value:row.leveragedNet}))) +
+          '<p class="ma-note">Source: CFTC TFF · futures only · <a class="ma-link" href="' + esc(item.sourceUrl || 'https://publicreporting.cftc.gov/resource/gpe5-46if.json') + '" target="_blank" rel="noopener">Open source</a></p>';
+      } else html += '<p class="ma-note">No verified TFF contract observation yet. This is futures positioning, not a complete spot-FX position census.</p>';
+      html += '</div>';
+
+      html += '<div class="ma-card"><h3>' + code + ' · Legacy · ' + esc(legacy && legacy.contract || 'Contract not available') + '</h3>';
+      if (legacy && legacy.latest) {
+        const history = legacy.history || [];
+        const prev = history[1] || {};
+        const commercialChange = typeof prev.commercialNet === 'number' ? legacy.latest.commercialNet - prev.commercialNet : null;
+        const nonCommercialChange = typeof prev.nonCommercialNet === 'number' ? legacy.latest.nonCommercialNet - prev.nonCommercialNet : null;
+        const nets = history.map(row=>Number(row.nonCommercialNet)).filter(Number.isFinite);
+        const low = nets.length ? Math.min.apply(null,nets) : null;
+        const high = nets.length ? Math.max.apply(null,nets) : null;
+        const index = low == null || high == null || high === low ? null : (legacy.latest.nonCommercialNet-low)/(high-low)*100;
+        const extreme = index == null ? 'Not enough range' : index >= 90 ? 'Near 52-week high' : index <= 10 ? 'Near 52-week low' : 'Within 52-week range';
+        html += '<p class="ma-note">Report date: ' + esc(legacy.reportDate || legacy.latest.reportDate || '—') + ' · ' + history.length + ' weekly points</p>' +
+          '<div class="ma-two-values"><span>Commercial net: <b>' + fmt(legacy.latest.commercialNet,0) + '</b></span><span>Weekly change: <b>' + fmt(commercialChange,0) + '</b></span></div>' +
+          '<div class="ma-two-values"><span>Non-commercial net: <b>' + fmt(legacy.latest.nonCommercialNet,0) + '</b></span><span>Weekly change: <b>' + fmt(nonCommercialChange,0) + '</b></span></div>' +
+          '<div class="ma-two-values"><span>52-week position index</span><b>' + (index == null ? '—' : fmt(index,0)+'/100') + '</b></div>' +
+          '<p class="ma-note">' + esc(extreme) + ' · Commercial and non-commercial classifications from the CFTC Legacy report.</p>' +
+          chartSvg(history.slice().reverse().map(row=>({period:row.reportDate,value:row.nonCommercialNet}))) +
+          '<p class="ma-note">Source: CFTC Legacy · futures only · <a class="ma-link" href="' + esc(legacy.sourceUrl || 'https://publicreporting.cftc.gov/resource/6dca-aqww.json') + '" target="_blank" rel="noopener">Open source</a></p>';
+      } else html += '<p class="ma-note">No verified Legacy contract observation yet. Commercial positions are not inferred from TFF dealer data.</p>';
       html += '</div>';
     });
     html += '</div>';
