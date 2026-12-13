@@ -150,10 +150,10 @@ async function refreshLiveData(data) {
   }
 
   const results = await Promise.all([
-    runFeed('BIS policy rates', providers.fetchBISPolicyRates),
-    runFeed('OECD headline CPI', providers.fetchOecdCpi),
-    runFeed('OECD unemployment', providers.fetchOecdUnemployment),
-    runFeed('OECD real GDP', providers.fetchOecdGdp),
+    runFeed('BIS policy rates', async () => { const rows = await providers.fetchBISPolicyRates(); if (!Object.keys(rows).length) throw new Error('BIS returned no matching G10 policy-rate observations'); return rows; }),
+    runFeed('OECD headline CPI', async () => { const rows = await providers.fetchOecdCpi(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 CPI observations'); return rows; }),
+    runFeed('OECD unemployment', async () => { const rows = await providers.fetchOecdUnemployment(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 unemployment observations'); return rows; }),
+    runFeed('OECD real GDP', async () => { const rows = await providers.fetchOecdGdp(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 GDP observations'); return rows; }),
     runFeed('Frankfurter FX reference rates', () => fetchFrankfurterRates('USD'))
   ]);
   const policy = results[0];
@@ -198,6 +198,10 @@ async function refreshLiveData(data) {
       updatedIndicators++;
     }
   }
+  for (const [feedName, rows] of [['BIS policy rates', policy], ['OECD headline CPI', cpi], ['OECD unemployment', unemployment], ['OECD real GDP', gdp]]) {
+    if (rows) feedResults[feedName].countriesUpdated = Object.keys(rows).length;
+  }
+
   if (fx) {
     data.fxRates = fx;
     updatedIndicators++;
@@ -205,7 +209,8 @@ async function refreshLiveData(data) {
 
   const gold = await runFeed('Twelve Data gold quote', async () => ({
     value: await fetchTwelveDataPrice('XAU/USD'),
-    period: new Date().toISOString(),
+    period: null,
+    retrievedAt: new Date().toISOString(),
     source: 'Twelve Data', sourceUrl: 'https://twelvedata.com/docs'
   }));
   if (gold && Number.isFinite(gold.value)) {
@@ -225,13 +230,23 @@ async function refreshLiveData(data) {
     for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'gdp_growth', feedResults['OECD real GDP'].error);
 
   const coreFeeds = ['BIS policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP'];
-  const coreOk = coreFeeds.filter(name => feedResults[name]?.status === 'ok').length;
+  const coverage = {};
+  for (const name of coreFeeds) {
+    const count = feedResults[name]?.countriesUpdated || 0;
+    coverage[name] = { countriesUpdated: count, countriesExpected: 10 };
+    if (feedResults[name]?.status === 'ok' && count < 10) feedResults[name].status = 'partial';
+  }
+  const coreOk = coreFeeds.filter(name =>
+    feedResults[name]?.status === 'ok' && (feedResults[name]?.countriesUpdated || 0) === 10
+  ).length;
+  const anyCoverage = coreFeeds.some(name => (feedResults[name]?.countriesUpdated || 0) > 0);
   data.lastLiveUpdate = new Date().toISOString();
   data.liveDataHealth = {
-    status: coreOk === coreFeeds.length ? 'healthy' : (coreOk > 0 ? 'partial' : 'degraded'),
+    status: coreOk === coreFeeds.length ? 'healthy' : (anyCoverage ? 'partial' : 'degraded'),
     updatedIndicators: updatedIndicators,
     coreFeedsOk: coreOk,
     coreFeedsTotal: coreFeeds.length,
+    countryCoverage: coverage,
     failures: failures,
     feeds: feedResults,
     lastRunStarted: startedAt,
