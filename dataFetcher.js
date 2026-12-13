@@ -160,7 +160,8 @@ async function refreshLiveData(data) {
   const cpi = results[1];
   const unemployment = results[2];
   const gdp = results[3];
-  const fx = results[4];
+  const yields10y = results[4];
+  const fx = results[5];
 
   if (policy) {
     for (const [ccy, reading] of Object.entries(policy)) {
@@ -201,7 +202,23 @@ async function refreshLiveData(data) {
       updatedIndicators++;
     }
   }
-  for (const [feedName, rows] of [['BIS policy rates', policy], ['OECD headline CPI', cpi], ['OECD unemployment', unemployment], ['OECD real GDP', gdp]]) {
+  if (yields10y) {
+    for (const [ccy, reading] of Object.entries(yields10y)) {
+      if (!G10[ccy]) continue;
+      const country = ensureCurrency(data, ccy);
+      country.yieldCurve = country.yieldCurve || {};
+      country.yieldCurve['10Y'] = reading.value;
+      setMeta(data, ccy, 'yield_10y', reading);
+      updatedIndicators++;
+    }
+  }
+  for (const [feedName, rows] of [
+    ['BIS policy rates', policy],
+    ['OECD headline CPI', cpi],
+    ['OECD unemployment', unemployment],
+    ['OECD real GDP', gdp],
+    ['OECD 10Y government yields', yields10y]
+  ]) {
     if (rows) feedResults[feedName].countriesUpdated = Object.keys(rows).filter(ccy => G10[ccy]).length;
   }
 
@@ -231,8 +248,10 @@ async function refreshLiveData(data) {
     for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'unemployment', feedResults['OECD unemployment'].error);
   if (feedResults['OECD real GDP']?.status === 'error')
     for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'gdp_growth', feedResults['OECD real GDP'].error);
+  if (feedResults['OECD 10Y government yields']?.status === 'error')
+    for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'yield_10y', feedResults['OECD 10Y government yields'].error);
 
-  const coreFeeds = ['BIS policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP'];
+  const coreFeeds = ['BIS policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP', 'OECD 10Y government yields'];
   const coverage = {};
   for (const name of coreFeeds) {
     const count = feedResults[name]?.countriesUpdated || 0;
