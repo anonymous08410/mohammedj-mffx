@@ -490,9 +490,13 @@ async function fetchFred(data) {
 }
 
 async function fetchCftcCot(data) {
-  const url = 'https://publicreporting.cftc.gov/resource/gpe5-46if.json?$limit=5000&$order=report_date_as_yyyy_mm_dd%20DESC';
-  const rows = await getJson(url, { headers: { Accept: 'application/json' } });
-  if (!Array.isArray(rows)) throw new Error('CFTC response is not an array');
+  const [tffRows, legacyResult] = await Promise.all([
+    getJson('https://publicreporting.cftc.gov/resource/gpe5-46if.json?$limit=5000&$order=report_date_as_yyyy_mm_dd%20DESC', { headers: { Accept: 'application/json' } }),
+    getJson('https://publicreporting.cftc.gov/resource/6dca-aqww.json?$limit=5000&$order=report_date_as_yyyy_mm_dd%20DESC', { headers: { Accept: 'application/json' } })
+      .then(rows => ({ rows, error: null }))
+      .catch(error => ({ rows: [], error: String(error.message || error) }))
+  ]);
+  if (!Array.isArray(tffRows)) throw new Error('CFTC TFF response is not an array');
   const patterns = [
     ['USD','U.S. DOLLAR INDEX'],
     ['EUR','EURO FX'],
@@ -507,7 +511,7 @@ async function fetchCftcCot(data) {
   ];
   const contracts = {};
   for (const [currency, pattern] of patterns) {
-    const filtered = rows.filter(row => String(row.contract_market_name || row.market_and_exchange_names || '').toUpperCase().includes(pattern));
+    const filtered = tffRows.filter(row => String(row.contract_market_name || row.market_and_exchange_names || '').toUpperCase().includes(pattern));
     filtered.sort((a,b) => String(b.report_date_as_yyyy_mm_dd || '').localeCompare(String(a.report_date_as_yyyy_mm_dd || '')));
     const history = filtered.slice(0, 52).map(row => {
       const number = field => Number(row[field] || 0);
@@ -542,8 +546,52 @@ async function fetchCftcCot(data) {
     };
     updated++;
   }
-  if (!updated) throw new Error('No matching G10 currency futures contracts were returned by CFTC');
-  return { currenciesUpdated: updated, currenciesExpected: 10, source: 'CFTC Traders in Financial Futures, futures only' };
+
+  const legacyRows = legacyResult.rows;
+  data.legacyCotData = data.legacyCotData || {};
+  let legacyUpdated = 0;
+  if (Array.isArray(legacyRows)) {
+    for (const [currency, pattern] of patterns) {
+      const filtered = legacyRows.filter(row => String(row.contract_market_name || row.market_and_exchange_names || '').toUpperCase().includes(pattern));
+      filtered.sort((a,b) => String(b.report_date_as_yyyy_mm_dd || '').localeCompare(String(a.report_date_as_yyyy_mm_dd || '')));
+      const history = filtered.slice(0, 52).map(row => {
+        const number = field => Number(row[field] || 0);
+        const commercialLong = number('comm_positions_long_all');
+        const commercialShort = number('comm_positions_short_all');
+        const nonCommercialLong = number('noncomm_positions_long_all');
+        const nonCommercialShort = number('noncomm_positions_short_all');
+        const nonReportableLong = number('nonrept_positions_long_all');
+        const nonReportableShort = number('nonrept_positions_short_all');
+        return {
+          reportDate: row.report_date_as_yyyy_mm_dd,
+          contract: row.contract_market_name || row.market_and_exchange_names,
+          openInterest: number('open_interest_all'),
+          commercialLong, commercialShort, commercialNet: commercialLong - commercialShort,
+          nonCommercialLong, nonCommercialShort, nonCommercialNet: nonCommercialLong - nonCommercialShort,
+          nonReportableLong, nonReportableShort, nonReportableNet: nonReportableLong - nonReportableShort
+        };
+      }).filter(row => row.reportDate);
+      if (history.length) {
+        data.legacyCotData[currency] = {
+          contract: history[0].contract, reportDate: history[0].reportDate,
+          latest: history[0], history,
+          source: 'U.S. Commodity Futures Trading Commission, Legacy COT (futures only)',
+          sourceUrl: 'https://publicreporting.cftc.gov/resource/6dca-aqww.json',
+          retrievedAt: isoNow()
+        };
+        legacyUpdated++;
+      }
+    }
+  }
+  if (!updated) throw new Error('No matching G10 currency futures contracts were returned by CFTC TFF');
+  const failures = legacyResult.error ? ['Legacy COT: ' + legacyResult.error] : [];
+  return {
+    currenciesUpdated: updated, currenciesExpected: 10,
+    legacyCurrenciesUpdated: legacyUpdated,
+    legacyCurrenciesExpected: 10,
+    failures,
+    source: 'CFTC Traders in Financial Futures and Legacy, futures-only reports'
+  };
 }
 
 const MARKET_SYMBOLS = [
