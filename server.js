@@ -987,7 +987,7 @@ const { startLiveDataRefresh } = require('./dataFetcher');
 const { startCentralBankAnalysis } = require('./centralBankAnalysis');
 const indicatorExplainers = require('./indicatorExplainers');
 
-startLiveDataRefresh(data, 30); // live macro/FX/commodities, every 30 min
+startLiveDataRefresh(data, 15); // market data polled every 15 minutes; statistics update at their source release frequency
 startCentralBankAnalysis(data, 24); // central bank statement analysis, once/day
 
 const server = http.createServer((req, res) => {
@@ -1016,37 +1016,98 @@ const server = http.createServer((req, res) => {
       status: 'ok',
       lastLiveUpdate: data.lastLiveUpdate || null,
       liveDataHealth: data.liveDataHealth || null,
+      extendedDataHealth: data.extendedDataHealth || null,
       centralBankAnalysisHealth: data.centralBankAnalysisHealth || null
     }));
+  } else if (req.url === '/api/calendar') {
+    res.writeHead(200);
+    res.end(JSON.stringify({ events: data.calendarData || [], meta: data.calendarMeta || { status: 'not_configured' } }));
+  } else if (req.url === '/api/news') {
+    res.writeHead(200);
+    res.end(JSON.stringify({ articles: data.newsData || [], meta: data.newsMeta || { status: 'not_configured' } }));
   } else if (req.url.startsWith('/api/indicator')) {
-    // /api/indicator?type=cpi_yoy&currency=USD
+    // /api/indicator?type=cpi_yoy&currency=USD&months=12
     const parsed = new URL(req.url, `http://${req.headers.host}`);
     const type = parsed.searchParams.get('type');
-    const currency = parsed.searchParams.get('currency');
-    const explainer = indicatorExplainers[type];
+    const currency = (parsed.searchParams.get('currency') || 'USD').toUpperCase();
+    const months = Math.max(1, Math.min(120, Number(parsed.searchParams.get('months') || 12)));
+    const explainer = indicatorExplainers[type] || null;
     const ccyData = data.g10Data[currency];
-
-    if (!explainer || !ccyData) {
+    if (!ccyData) {
       res.writeHead(400);
-      res.end(JSON.stringify({ error: 'Unknown indicator type or currency', validTypes: Object.keys(indicatorExplainers) }));
+      res.end(JSON.stringify({ error: 'Unknown currency', validCurrencies: Object.keys(data.g10Data || {}) }));
       return;
     }
 
-    let actual = null;
-    if (type === 'policy_rate') actual = ccyData.rate;
-    else if (type === 'cpi_yoy') actual = ccyData.macroData ? ccyData.macroData.cpi_yoy : null;
-    else if (type === 'gdp_growth') actual = ccyData.macroData ? ccyData.macroData.gdpGrowth : null;
-    else if (type === 'unemployment') actual = ccyData.macroData ? ccyData.macroData.unemployment : null;
-
+    const macro = ccyData.macroData || {};
+    const labour = ccyData.labour || {};
+    const yields = ccyData.yieldCurve || {};
+    const real = ccyData.realYields || {};
+    const paths = {
+      policy_rate: ccyData.rate,
+      cpi_yoy: macro.cpi_yoy,
+      core_inflation: macro.coreInflation,
+      ppi_yoy: macro.ppi_yoy,
+      pce_yoy: macro.pce_yoy,
+      core_pce_yoy: macro.core_pce_yoy,
+      pce_mom: macro.pce_mom,
+      core_pce_mom: macro.core_pce_mom,
+      gdp_growth: macro.gdpGrowth,
+      unemployment: macro.unemployment,
+      wage_growth: macro.wageGrowth,
+      participation_rate: macro.participationRate,
+      employment_rate: labour.employmentRate,
+      employment_change: labour.employmentChange,
+      nonfarm_payroll_employment: labour.nonfarm_payroll_employment,
+      average_hourly_earnings: labour.average_hourly_earnings || macro.averageHourlyEarnings,
+      average_weekly_hours: labour.average_weekly_hours,
+      job_openings: labour.jobOpenings,
+      hires: labour.hires,
+      quits: labour.quits,
+      layoffs: labour.layoffs,
+      initial_claims: labour.initialClaims,
+      continuing_claims: labour.continuingClaims,
+      yield_2y: yields['2Y'],
+      yield_10y: yields['10Y'],
+      yield_30y: yields['30Y'],
+      real_yield_5y: real.rea_5y,
+      real_yield_10y: real.rea_10y,
+      breakeven_5y: real.tips_breakeven_5y,
+      breakeven_10y: real.tips_breakeven_10y
+    };
+    const actual = Object.prototype.hasOwnProperty.call(paths, type) ? paths[type] : null;
+    const meta = data.indicatorMeta && data.indicatorMeta[currency]
+      ? data.indicatorMeta[currency][type] || null : null;
+    const historyAll = data.indicatorHistory && data.indicatorHistory[currency]
+      ? data.indicatorHistory[currency][type] || [] : [];
+    const history = historyAll.slice(-months);
+    const previous = historyAll.length > 1 ? historyAll[historyAll.length - 2] : null;
+    const eventKeywords = {
+      cpi_yoy: /CPI|consumer price/i, pce_yoy: /PCE|personal consumption/i,
+      core_pce_yoy: /core PCE/i, unemployment: /unemployment/i,
+      employment_change: /non.?farm|employment change/i,
+      policy_rate: /interest rate decision|policy rate|central bank/i,
+      gdp_growth: /GDP|gross domestic product/i
+    };
+    const forecastEvent = (data.calendarData || []).find(event =>
+      event.currency === currency && eventKeywords[type] && eventKeywords[type].test(event.event || '')
+    ) || null;
     res.writeHead(200);
     res.end(JSON.stringify({
-      currency,
-      type,
-      label: explainer.label,
-      what_is_this: explainer.what_is_this,
-      typical_impact: explainer.typical_impact,
-      actual,
-      lastLiveUpdate: data.lastLiveUpdate || null
+      currency, type, label: explainer ? explainer.label : type.replace(/_/g, ' '),
+      what_is_this: explainer ? explainer.what_is_this : null,
+      typical_impact: explainer ? explainer.typical_impact : null,
+      actual: typeof actual === 'number' && Number.isFinite(actual) ? actual : null,
+      previous: previous || null,
+      forecast: forecastEvent ? forecastEvent.forecast : null,
+      calendarEvent: forecastEvent,
+      metadata: meta,
+      history,
+      historyAvailable: historyAll.length,
+      lastLiveUpdate: data.lastLiveUpdate || null,
+      sourceStatus: meta ? meta.status : 'unverified',
+      usTreasury: currency === 'USD' ? data.usTreasury || {} : null,
+      cot: data.cotData && data.cotData[currency] ? data.cotData[currency] : null
     }));
   } else if (req.url.startsWith('/api/central-bank')) {
     // /api/central-bank?currency=USD
