@@ -8,6 +8,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 process.env.TWELVEDATA_API_KEY = 'test-key';
+delete process.env.FRED_API_KEY;
+delete process.env.FMP_API_KEY;
+delete process.env.FINNHUB_API_KEY;
 process.env.DATA_SNAPSHOT_DIR = path.join(os.tmpdir(), 'g10-macro-tests-' + process.pid);
 
 const areas = ['USA','EA','GBR','JPN','CAN','AUS','NZL','CHE','SWE','NOR'];
@@ -23,7 +26,54 @@ function csv(headers, rows) {
 
 let failGDP = false;
 let omitJPYFromCPI = false;
-global.fetch = async function (url) {
+global.fetch = async function (url, options) {
+  if (String(url).includes('api.bls.gov/publicAPI/v2/timeseries/data/')) {
+    const request = JSON.parse(options.body);
+    const series = request.seriesid.map(id => {
+      const values = {
+        LNS14000000: ['4.1','4.2'], LNS11300000: ['62.5','62.4'],
+        LNS12300000: ['60.1','60.0'], CES0000000001: ['159000','158850'],
+        CES0500000003: ['36.0','35.0'], CES0500000002: ['34.3','34.2'],
+        JTS100000000000000JOL: ['7200','7100'], JTS100000000000000HIL: ['5400','5300'],
+        JTS100000000000000QUL: ['3200','3150'], JTS100000000000000LDL: ['1600','1500']
+      };
+      const data = (values[id] || ['1','1']).map((value, index) => ({
+        year: index === 0 ? '2026' : (id === 'CES0500000003' ? '2025' : '2026'),
+        period: index === 0 ? 'M11' : (id === 'CES0500000003' ? 'M11' : 'M10'),
+        periodName: index === 0 ? 'November' : 'October',
+        value,
+        footnotes: []
+      }));
+      return { seriesID: id, data };
+    });
+    return response(JSON.stringify({ status: 'REQUEST_SUCCEEDED', Results: { series } }));
+  }
+  if (String(url).includes('DF_IALFS_LF_WAP_Q')) {
+    return response(csv('REF_AREA,TIME_PERIOD,OBS_VALUE',
+      areas.map(area => area + ',2026-Q3,64.5')));
+  }
+  if (String(url).includes('publicreporting.cftc.gov/resource/gpe5-46if.json')) {
+    const names = ['U.S. DOLLAR INDEX','EURO FX','BRITISH POUND','JAPANESE YEN',
+      'CANADIAN DOLLAR','AUSTRALIAN DOLLAR','NEW ZEALAND DOLLAR','SWISS FRANC',
+      'SWEDISH KRONA','NORWEGIAN KRONE'];
+    return response(JSON.stringify(names.map((name, i) => ({
+      contract_market_name: name,
+      market_and_exchange_names: name + ' - CHICAGO MERCANTILE EXCHANGE',
+      report_date_as_yyyy_mm_dd: '2026-12-08',
+      open_interest_all: '10000',
+      lev_money_positions_long: String(5000 + i),
+      lev_money_positions_short: '3000',
+      asset_mgr_positions_long: '2000',
+      asset_mgr_positions_short: '1500',
+      dealer_positions_long_all: '3500',
+      dealer_positions_short_all: '4000',
+      other_rept_positions_long: '500',
+      other_rept_positions_short: '600'
+    }))));
+  }
+  if (String(url).includes('api.twelvedata.com/quote')) {
+    return response(JSON.stringify({ close: '1.2345', change: '0.01', percent_change: '0.8', timestamp: 1796774400 }));
+  }
   if (url.includes('WS_CBPOL')) {
     return response(csv(
       'FREQ,REF_AREA,UNIT_MEASURE,UNIT_MULT,TITLE,TIME_PERIOD,OBS_VALUE',
@@ -121,6 +171,14 @@ async function main() {
   assert.equal(data.indicatorMeta.SEK.yield_10y.status, 'live');
   assert.equal(data.g10Data.USD.yieldCurve['10Y'], 3.8);
   assert.equal(data.centralBanks.length, 10);
+  assert.equal(data.indicatorMeta.USD.employment_change.status, 'live');
+  assert.equal(data.g10Data.USD.labour.employmentChange, 150);
+  assert.equal(data.indicatorMeta.USD.wage_growth.status, 'live');
+  assert.equal(data.indicatorMeta.USD.job_openings.status, 'live');
+  assert.equal(data.indicatorMeta.NOK.participation_rate.status, 'live');
+  assert.equal(data.cotData.USD.latest.leveragedNet, 2000);
+  assert.equal(data.marketData.quotes['EUR/USD'].price, 1.2345);
+  assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'not_configured');
 
   // An individual country missing from a source response must be marked STALE.
   omitJPYFromCPI = true;
