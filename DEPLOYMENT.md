@@ -1,317 +1,109 @@
-# Macro Fundamentals Dashboard - Setup & Deployment Guide
+# Deployment Guide — G10 Macro & Forex Dashboard
 
-## Overview
-A completely **free**, open-source macro fundamentals platform showing G10 rates, inflation, yields, FX pairs, commodities, economic calendar, and macro news.
+This repository contains a static GitHub Pages frontend and a separate Node.js backend. The frontend is `index.html`; it calls the backend URL configured in `API_URL` in that file.
 
-**Tech Stack:**
-- Backend: Node.js + Express + SQLite
-- Frontend: React + Recharts
-- Deployment: Netlify (frontend) + Railway/Render (backend)
-- Data Sources: FRED API, Yahoo Finance, NewsAPI (all free tier)
+## Requirements
 
----
+- Node.js 18 or later for the backend.
+- A GitHub account for the static frontend.
+- A Node hosting provider such as Render, Railway or a VPS for the API backend.
 
-## LOCAL SETUP
-
-### Prerequisites
-- Node.js 16+ (https://nodejs.org)
-- npm or yarn
-- Git
-
-### 1. Clone & Install Dependencies
+## 1. Run the data-pipeline tests locally
 
 ```bash
-# Backend
-cd macro-fundamentals
 npm install
-
-# Frontend (in separate terminal or folder)
-cd frontend
-npm install
+npm test
 ```
 
-### 2. Set Environment Variables
+The tests use mocked source responses. They validate parsing, all-ten-country coverage, the SEK/NOK additions, source periods, 10-year yields, and stale status when a feed fails. They do not test third-party uptime or current upstream values.
 
-Create `.env` file in backend root:
+## 2. Configure the backend
+
+Copy `.env.example` to `.env` for local development.
+
+Optional variables:
 
 ```env
 PORT=5000
-FRED_API_KEY=your_fred_key_here
-NEWS_API_KEY=your_newsapi_key_here
+TWELVEDATA_API_KEY=
+GEMINI_API_KEY=
+DATA_SNAPSHOT_DIR=
 ```
 
-**Getting Free API Keys:**
+- BIS, OECD and Frankfurter data requests do not require API keys.
+- `TWELVEDATA_API_KEY` enables the optional XAU/USD price.
+- `GEMINI_API_KEY` enables central-bank statement summaries.
+- `DATA_SNAPSHOT_DIR` can point daily JSON snapshots to a persistent or temporary directory.
 
-**FRED API** (US Macro Data):
-1. Go to https://fredaccount.stlouisfed.org/login
-2. Create free account
-3. Get your API key from settings
+Never commit actual keys to GitHub.
 
-**NewsAPI** (News Feed):
-1. Go to https://newsapi.org
-2. Sign up for free tier
-3. Get your API key
-
-### 3. Run Backend Locally
+## 3. Start the backend locally
 
 ```bash
-npm run dev
-```
-
-Backend will run on `http://localhost:5000`
-
-### 4. Run Frontend Locally
-
-```bash
-cd frontend
 npm start
 ```
 
-Frontend will run on `http://localhost:3000`
+Check these endpoints:
 
----
+- `http://localhost:5000/api/health`
+- `http://localhost:5000/api/dashboard`
 
-## DEPLOYMENT (Free Tiers)
+The initial source refresh runs on startup; another refresh is scheduled every 30 minutes.
 
-### Option A: Netlify (Frontend) + Railway (Backend)
+## 4. Deploy the backend
 
-#### Step 1: Deploy Backend to Railway
+For Render or a similar Node host:
 
-1. Go to https://railway.app
-2. Sign up with GitHub
-3. Create new project → Deploy from GitHub
-4. Select your repo
-5. Set environment variables:
-   - `FRED_API_KEY`
-   - `NEWS_API_KEY`
-   - `PORT=5000`
-6. Railway will auto-deploy when you push to main
+1. Create a new Web Service from this GitHub repository.
+2. Use the repository root as the service root.
+3. Set the build command to `npm install`.
+4. Set the start command to `npm start`.
+5. Add optional environment variables described above.
+6. Deploy and wait for the service to report healthy.
 
-**Get your Railway API URL:** After deployment, Railway gives you a public URL like `https://your-app-xxxx.railway.app`
+The host will usually inject `PORT`; do not hardcode the hosted port.
 
-#### Step 2: Deploy Frontend to Netlify
+After deployment, verify `https://YOUR-BACKEND-URL/api/health` and `/api/dashboard`. A `healthy` result requires every core macro feed to return dated data for all ten currencies; `partial` and `degraded` indicate incomplete or failed coverage. Do not assume a successful HTTP response means every indicator is live.
 
-1. Go to https://netlify.com
-2. Sign in with GitHub
-3. Click "Add new site" → "Import existing project"
-4. Select your GitHub repo
-5. Set build settings:
-   - Build command: `npm run build`
-   - Publish directory: `build` (if using Create React App) or `dist` (if using Vite)
-6. Set environment variables:
-   - `REACT_APP_API_URL=https://your-railway-url.railway.app`
-7. Deploy
+## 5. Point the frontend to the backend
 
-**Your site will be live at:** `https://your-app-name.netlify.app`
+In `index.html`, find the `API_URL` constant and set it to your deployed backend URL, for example:
 
----
-
-### Option B: Docker + Self-Hosted VPS (Advanced)
-
-Create `Dockerfile`:
-
-```dockerfile
-FROM node:18-alpine
-
-WORKDIR /app
-
-COPY package*.json ./
-RUN npm install
-
-COPY . .
-
-EXPOSE 5000
-
-CMD ["npm", "start"]
+```js
+const API_URL = 'https://YOUR-BACKEND-URL';
 ```
 
-Build and run:
+For local testing, set it to `http://localhost:5000`.
 
-```bash
-docker build -t macro-dashboard .
-docker run -p 5000:5000 \
-  -e FRED_API_KEY=your_key \
-  -e NEWS_API_KEY=your_key \
-  macro-dashboard
-```
+## 6. Deploy the frontend to GitHub Pages
 
----
+1. In the repository, open **Settings → Pages**.
+2. Choose **Deploy from a branch**.
+3. Select the branch and folder containing `index.html` (typically `main` and `/ (root)`).
+4. Save and wait for GitHub Pages to publish.
+5. Open the published site and inspect the **Data Quality** tab.
 
-## PROJECT STRUCTURE
+A frontend commit does not deploy or restart the backend unless the backend host is also configured for automatic deploys.
 
-```
-macro-fundamentals/
-├── server.js                 # Express API
-├── package.json              # Backend dependencies
-├── scripts/
-│   └── fetchData.js          # Data fetching logic
-├── src/
-│   ├── Dashboard.jsx         # Main dashboard component
-│   ├── Dashboard.css         # Dashboard styling
-│   ├── App.jsx               # App wrapper
-│   └── App.css               # App styles
-├── macro.db                  # SQLite database (auto-created)
-├── .env.example              # Environment template
-└── .gitignore
-```
+## 7. Validate after deployment
 
----
+- The dashboard shows all ten G10 currencies, including SEK and NOK.
+- The **Data Quality** tab shows feed-level status, country coverage, source names, reference periods and errors.
+- Policy rate, headline CPI, unemployment, real GDP and 10-year government yield are the five core automated macro feeds.
+- Two-year yields, core inflation, PPI, wages, PMI, real yields, COT, calendar/news samples and example trading tools remain marked unverified/illustrative until a properly defined source is configured.
+- A failed refresh retains the last successfully sourced observation and marks it **STALE**, rather than presenting it as fresh.
+- The observation period is not the same as the retrieval timestamp. Official macro series are updated according to their own release calendars.
 
-## DATA SOURCES (All Free)
+## Data providers and definitions
 
-| Source | Data | Limit | Notes |
-|--------|------|-------|-------|
-| **FRED** | US macro (CPI, unemployment, rates) | 120 calls/min | No key needed for basic use |
-| **Yahoo Finance** | FX, commodities, yields | Unlimited | Scraped via axios |
-| **NewsAPI** | Macro headlines | 100 req/day | Free tier sufficient for aggregate use |
-| **Trading Economics** | Calendar, forecasts | Scrapable | Free tier; parse manually |
+| Data | Source | Definition |
+|---|---|---|
+| Policy rates | BIS Central Bank Policy Rates | Main policy instrument; BIS uses the middle of a target band where applicable unless instructed otherwise |
+| CPI | OECD Consumer Price Indices | Headline year-over-year CPI; AU/NZ quarterly |
+| Unemployment | OECD Monthly Unemployment Rates | Monthly, age 15+, both sexes, seasonally adjusted |
+| GDP | OECD Quarterly National Accounts | Real GDP year-over-year (GY) |
+| 10-year yields | OECD Financial Market | Monthly average of 10-year government bond yields |
+| FX reference rates | Frankfurter / ECB | Daily reference rates |
+| Gold quote | Twelve Data (optional) | XAU/USD quote |
 
-**Data Refresh Rate:** Every 30 minutes (configurable via cron)
-
----
-
-## FEATURES
-
-### Dashboard Tabs
-
-1. **Overview** - Central bank rates, FX pairs, commodities at a glance
-2. **Central Banks** - Policy rates, inflation, real rates for G10
-3. **FX Pairs** - EUR/USD, GBP/USD, USD/JPY, AUD/USD, etc.
-4. **Commodities** - Oil, gold, silver, copper prices
-5. **Economic Calendar** - Scheduled releases, forecasts, actuals
-6. **News Feed** - Macro headlines filtered by keyword
-
-### Charts
-
-- Interactive Recharts (bar, line, pie charts)
-- Real-time data updates every 30 seconds
-- Mobile responsive
-
----
-
-## CUSTOMIZATION
-
-### Add More Countries
-
-Edit `scripts/fetchData.js`:
-
-```javascript
-const rates = [
-  { country: 'Chile', rate: 11.25 },
-  { country: 'Brazil', rate: 13.75 },
-  // Add more
-];
-```
-
-### Change Update Frequency
-
-Edit `server.js` cron schedule:
-
-```javascript
-// Currently: every 30 minutes
-cron.schedule('*/30 * * * *', async () => {
-  // Change to:
-  // '*/15 * * * *' for every 15 minutes
-  // '0 * * * *' for every hour
-});
-```
-
-### Customize Dashboard Layout
-
-Edit `src/Dashboard.css` to change colors, fonts, spacing.
-
----
-
-## TROUBLESHOOTING
-
-### Backend won't connect
-- Check `FRED_API_KEY` and `NEWS_API_KEY` are set
-- Ensure backend is running on port 5000
-- Check CORS is enabled in `server.js`
-
-### Frontend shows "No data"
-- Wait 30 seconds for first data fetch
-- Check browser console for errors
-- Verify backend API URL in `.env`
-
-### Railway deployment fails
-- Push `.env` variables to Railway dashboard
-- Check logs in Railway dashboard
-- Ensure Node version is 16+
-
-### Netlify build fails
-- Clear cache and redeploy
-- Check build logs for errors
-- Verify `REACT_APP_API_URL` env var is set
-
----
-
-## MONITORING & MAINTENANCE
-
-### Monitor Data Freshness
-
-Check `/api/health` endpoint:
-
-```bash
-curl https://your-api.railway.app/api/health
-```
-
-Returns:
-```json
-{ "status": "ok", "timestamp": "2026-06-18T12:00:00Z" }
-```
-
-### Manual Data Refresh
-
-Trigger immediate refresh:
-
-```bash
-curl -X POST https://your-api.railway.app/api/refresh
-```
-
-### Database Backup
-
-SQLite database is stored in `macro.db`. To back up:
-
-```bash
-cp macro.db macro.db.backup
-```
-
----
-
-## SCALING NOTES
-
-- **Bottleneck:** Data fetching (currently free tier APIs)
-- **To optimize:**
-  - Use database caching for historical data
-  - Add GraphQL for flexible queries
-  - Implement Redis for session state
-  - Add user authentication & saved searches
-
----
-
-## LICENSE
-
-Free & open source. Use, modify, distribute as you wish.
-
----
-
-## SUPPORT
-
-Issues? Check:
-1. Backend logs: `npm start`
-2. Frontend console: F12 → Console tab
-3. Railway dashboard logs
-4. API response: `/api/dashboard`
-
----
-
-## NEXT STEPS
-
-1. Deploy backend to Railway
-2. Deploy frontend to Netlify
-3. Test at your live URL
-4. Customize as needed
-5. Share with other macro traders!
-
-Happy analyzing. 🚀
+Refresh polling is every 30 minutes; this does not make monthly/quarterly releases real-time. See the [README](./README.md) for current field coverage and source links.
