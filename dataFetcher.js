@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 
 const TWELVEDATA_API_KEY = process.env.TWELVEDATA_API_KEY;
-const SNAPSHOT_DIR = path.join(__dirname, 'data-snapshots');
+const SNAPSHOT_DIR = process.env.DATA_SNAPSHOT_DIR || path.join(__dirname, 'data-snapshots');
 
 if (!TWELVEDATA_API_KEY) {
   console.warn('[dataFetcher] TWELVEDATA_API_KEY not set — live gold quote unavailable.');
