@@ -645,7 +645,30 @@ async function fetchFinnhubNews(data) {
 async function refreshExtendedData(data) {
   const feeds = {};
   const failures = [];
+  const now = Date.now();
+  const intervals = {
+    'BLS US labour': 12 * 60 * 60 * 1000,
+    'OECD labour participation': 6 * 60 * 60 * 1000,
+    'OECD employment rate': 6 * 60 * 60 * 1000,
+    'FRED US macro and Treasury': 60 * 60 * 1000,
+    'CFTC COT positioning': 6 * 60 * 60 * 1000,
+    'Twelve Data market quotes': 15 * 60 * 1000,
+    'FMP economic calendar': 60 * 60 * 1000,
+    'Finnhub forex news': 15 * 60 * 1000
+  };
+  data.extendedFeedLastAttempt = data.extendedFeedLastAttempt || {};
+  const priorFeeds = data.extendedDataHealth && data.extendedDataHealth.feeds || {};
   async function run(name, task) {
+    const interval = intervals[name] || 60 * 60 * 1000;
+    const lastAttempt = Date.parse(data.extendedFeedLastAttempt[name] || '');
+    if (Number.isFinite(lastAttempt) && now - lastAttempt < interval && priorFeeds[name]) {
+      feeds[name] = Object.assign({}, priorFeeds[name], {
+        cached: true,
+        lastAttempt: data.extendedFeedLastAttempt[name]
+      });
+      return;
+    }
+    data.extendedFeedLastAttempt[name] = isoNow();
     try {
       const result = await task();
       feeds[name] = result && result.status
