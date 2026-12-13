@@ -75,6 +75,7 @@ function updateCentralBankArray(data, ccy, value, meta) {
     data.centralBanks.push(row);
   }
   Object.assign(row, {
+    country: ccy, currency: ccy, bank: bankNames[ccy],
     rate: value, source: meta.source, sourceUrl: meta.sourceUrl,
     observationDate: meta.period, lastVerifiedAt: meta.retrievedAt,
     rateDefinition: meta.definition || meta.note || null
