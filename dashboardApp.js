@@ -490,6 +490,21 @@
     if (Number.isNaN(date.getTime())) return esc(dateString);
     return new Intl.DateTimeFormat(undefined,{timeZone:zone,dateStyle:'medium',timeStyle:'short'}).format(date);
   }
+  function countdownLabel(dateString) {
+    if (!dateString) return 'Time not supplied';
+    const value = String(dateString);
+    const date = new Date(/Z$|[+-]\d\d:\d\d$/.test(value) || value.includes('T')
+      ? value : value.replace(' ','T') + 'Z');
+    if (Number.isNaN(date.getTime())) return 'Time unavailable';
+    const delta = date.getTime() - Date.now();
+    if (delta <= 0) return 'Released / due';
+    const minutes = Math.floor(delta / 60000);
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    const remainder = minutes % 60;
+    return days > 0 ? 'In ' + days + 'd ' + hours + 'h' :
+      hours > 0 ? 'In ' + hours + 'h ' + remainder + 'm' : 'In ' + remainder + 'm';
+  }
   function renderCalendar() {
     let html = panelTitle('Economic calendar', 'Provider times are stored in UTC and converted to your selected timezone. Release time is not the same as the data reference period.');
     const events = data().calendarData || [];
@@ -500,14 +515,14 @@
     html += '<div class="ma-watch-controls"><select id="maImpactFilter" class="ma-select"><option value="">All impact levels</option><option>High</option><option>Medium</option><option>Low</option></select>' +
       '<select id="maCurrencyFilter" class="ma-select"><option value="">All currencies</option>' +
       CODES.map(c => '<option value="'+c+'">'+c+'</option>').join('') + '</select></div>';
-    html += '<div class="ma-table-wrap"><table class="ma-table" id="maCalendarTable"><thead><tr><th>Local release time</th><th>Currency</th><th>Release</th><th>Impact</th><th>Previous</th><th>Forecast</th><th>Actual</th></tr></thead><tbody>';
+    html += '<div class="ma-table-wrap"><table class="ma-table" id="maCalendarTable"><thead><tr><th>Local release time</th><th>Countdown</th><th>Currency</th><th>Release</th><th>Impact</th><th>Previous</th><th>Forecast</th><th>Actual</th></tr></thead><tbody>';
     events.slice().sort((a,b) => String(a.date).localeCompare(String(b.date))).forEach((event,i) => {
       html += '<tr data-impact="'+esc(event.impact||'')+'" data-currency="'+esc(event.currency||'')+'"><td>' + esc(toLocalDate(event.date,selectedTimezone)) +
-        '</td><td><strong>' + esc(event.currency || event.country || '—') + '</strong></td><td>' + esc(event.event || '—') +
+        '</td><td>' + esc(countdownLabel(event.date)) + '</td><td><strong>' + esc(event.currency || event.country || '—') + '</strong></td><td>' + esc(event.event || '—') +
         '</td><td>' + esc(event.impact || '—') + '</td><td>' + esc(event.previous == null ? '—' : event.previous) +
         '</td><td>' + esc(event.forecast == null ? '—' : event.forecast) + '</td><td>' + esc(event.actual == null ? 'Pending' : event.actual) + '</td></tr>';
     });
-    html += '</tbody></table></div><p class="ma-note">A polling refresh does not change the official release schedule. FMP calendar availability and coverage depend on the account plan.</p>';
+    html += '</tbody></table></div><p class="ma-note">Countdowns are calculated from the scheduled provider timestamp and refresh on page render. A polling refresh does not change the official release schedule. FMP calendar availability and coverage depend on the account plan.</p>';
     return html;
   }
   function renderNews() {
