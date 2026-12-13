@@ -990,7 +990,7 @@ const indicatorExplainers = require('./indicatorExplainers');
 startLiveDataRefresh(data, 15); // market data polled every 15 minutes; statistics update at their source release frequency
 startCentralBankAnalysis(data, 24); // central bank statement analysis, once/day
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Content-Type', 'application/json');
 
