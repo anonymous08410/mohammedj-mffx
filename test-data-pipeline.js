@@ -56,6 +56,27 @@ global.fetch = async function (url, options) {
     return response(csv('REF_AREA,TIME_PERIOD,OBS_VALUE',
       areas.map(area => area + ',2026-Q3,60.5')));
   }
+  if (String(url).includes('publicreporting.cftc.gov/resource/6dca-aqww.json')) {
+    const names = ['U.S. DOLLAR INDEX','EURO FX','BRITISH POUND','JAPANESE YEN',
+      'CANADIAN DOLLAR','AUSTRALIAN DOLLAR','NEW ZEALAND DOLLAR','SWISS FRANC',
+      'SWEDISH KRONA','NORWEGIAN KRONE'];
+    const rows = [];
+    names.forEach((name, i) => {
+      ['2026-12-08','2026-12-01'].forEach((date, week) => rows.push({
+        contract_market_name: name,
+        market_and_exchange_names: name + ' - CHICAGO MERCANTILE EXCHANGE',
+        report_date_as_yyyy_mm_dd: date,
+        open_interest_all: '10000',
+        comm_positions_long_all: String(4000 + i + week * 10),
+        comm_positions_short_all: '3000',
+        noncomm_positions_long_all: '5000',
+        noncomm_positions_short_all: String(3500 + week * 20),
+        nonrept_positions_long_all: '500',
+        nonrept_positions_short_all: '600'
+      }));
+    });
+    return response(JSON.stringify(rows));
+  }
   if (String(url).includes('publicreporting.cftc.gov/resource/gpe5-46if.json')) {
     const names = ['U.S. DOLLAR INDEX','EURO FX','BRITISH POUND','JAPANESE YEN',
       'CANADIAN DOLLAR','AUSTRALIAN DOLLAR','NEW ZEALAND DOLLAR','SWISS FRANC',
@@ -183,6 +204,9 @@ async function main() {
   assert.equal(data.indicatorMeta.NOK.employment_rate.status, 'live');
   assert.equal(data.g10Data.NOK.labour.employmentRate, 60.5);
   assert.equal(data.indicatorMeta.USD.us_unemployment_cps.status, 'live');
+  assert.equal(data.legacyCotData.USD.latest.commercialNet, 1000);
+  assert.equal(data.legacyCotData.USD.latest.nonCommercialNet, 1500);
+  assert.equal(data.legacyCotData.USD.history.length, 2);
   assert.equal(data.cotData.USD.latest.leveragedNet, 2000);
   assert.equal(data.marketData.quotes['EUR/USD'].price, 1.2345);
   assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'not_configured');
