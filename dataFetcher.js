@@ -173,7 +173,8 @@ async function refreshLiveData(data) {
       setMeta(data, ccy, 'policy_rate', {
         period: reading.period, frequency: reading.frequency,
         source: reading.source, sourceUrl: reading.sourceUrl,
-        definition: reading.note, refArea: reading.refArea
+        definition: reading.note, refArea: reading.refArea,
+        history: reading.history
       });
       updateCentralBankArray(data, ccy, reading.value, data.indicatorMeta[ccy].policy_rate);
       updatedIndicators++;
