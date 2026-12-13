@@ -152,44 +152,124 @@
     }
 
     function mergeLiveData(fallback, live) {
-        const merged = JSON.parse(JSON.stringify(fallback));
+        const merged = JSON.parse(JSON.stringify(fallback || {}));
+        live = live || {};
         merged.g10Data = merged.g10Data || {};
-        if (live.g10Data) {
-            Object.keys(live.g10Data).forEach(function (code) {
-                const liveCountry = live.g10Data[code];
-                if (!merged.g10Data[code]) {
-                    const blank = blankNumericTemplate(merged.g10Data.CHF || {});
-                    blank.name = liveCountry.name || code;
-                    blank.flag = liveCountry.flag || '';
-                    blank.rate = null;
-                    blank.inflation = null;
-                    blank.macroData = blank.macroData || {};
-                    merged.g10Data[code] = blank;
-                }
-                const target = merged.g10Data[code];
-                if (typeof liveCountry.rate === 'number') target.rate = liveCountry.rate;
-                if (typeof liveCountry.inflation === 'number') target.inflation = liveCountry.inflation;
-                if (liveCountry.macroData) {
-                    target.macroData = target.macroData || {};
-                    ['cpi_yoy','unemployment','gdpGrowth'].forEach(function (key) {
-                        if (typeof liveCountry.macroData[key] === 'number') target.macroData[key] = liveCountry.macroData[key];
-                    });
-                }
+        const liveMeta = live.indicatorMeta || {};
+        const codes = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
+
+        function getAt(obj, path) {
+            return path.split('.').reduce(function (value, key) {
+                return value == null ? undefined : value[key];
+            }, obj);
+        }
+        function setAt(obj, path, value) {
+            const parts = path.split('.');
+            let target = obj;
+            for (let i = 0; i < parts.length - 1; i++) {
+                target[parts[i]] = target[parts[i]] || {};
+                target = target[parts[i]];
+            }
+            target[parts[parts.length - 1]] = value;
+        }
+        function verified(code, key) {
+            return liveMeta[code] && liveMeta[code][key] &&
+                String(liveMeta[code][key].status).toLowerCase() === 'live';
+        }
+        const mapping = {
+            policy_rate: [['rate','rate']],
+            cpi_yoy: [['macroData.cpi_yoy','macroData.cpi_yoy'],['inflation','inflation']],
+            core_inflation: [['macroData.coreInflation','macroData.coreInflation']],
+            ppi_yoy: [['macroData.ppi_yoy','macroData.ppi_yoy']],
+            ppi_mom: [['macroData.ppi_mom','macroData.ppi_mom']],
+            unemployment: [['macroData.unemployment','macroData.unemployment']],
+            gdp_growth: [['macroData.gdpGrowth','macroData.gdpGrowth']],
+            wage_growth: [['macroData.wageGrowth','macroData.wageGrowth']],
+            participation_rate: [['macroData.participationRate','macroData.participationRate'],['labour.participationRate','labour.participationRate']],
+            employment_rate: [['labour.employmentRate','labour.employmentRate']],
+            employment_change: [['labour.employmentChange','labour.employmentChange']],
+            nonfarm_payroll_employment: [['labour.nonfarm_payroll_employment','labour.nonfarm_payroll_employment']],
+            average_hourly_earnings: [['labour.average_hourly_earnings','labour.average_hourly_earnings'],['macroData.averageHourlyEarnings','macroData.averageHourlyEarnings']],
+            average_weekly_hours: [['labour.average_weekly_hours','labour.average_weekly_hours']],
+            job_openings: [['labour.jobOpenings','labour.jobOpenings']],
+            hires: [['labour.hires','labour.hires']],
+            quits: [['labour.quits','labour.quits']],
+            layoffs: [['labour.layoffs','labour.layoffs']],
+            initial_claims: [['labour.initialClaims','labour.initialClaims']],
+            continuing_claims: [['labour.continuingClaims','labour.continuingClaims']],
+            pce_yoy: [['macroData.pce_yoy','macroData.pce_yoy']],
+            pce_mom: [['macroData.pce_mom','macroData.pce_mom']],
+            core_pce_yoy: [['macroData.core_pce_yoy','macroData.core_pce_yoy']],
+            core_pce_mom: [['macroData.core_pce_mom','macroData.core_pce_mom']],
+            manufacturing_pmi: [['macroData.manufacturingPmi','macroData.manufacturingPmi']],
+            services_pmi: [['macroData.servicesPmi','macroData.servicesPmi']],
+            composite_pmi: [['macroData.compositePmi','macroData.compositePmi']],
+            yield_2y: [['yieldCurve.2Y','yieldCurve.2Y']],
+            yield_10y: [['yieldCurve.10Y','yieldCurve.10Y']],
+            yield_30y: [['yieldCurve.30Y','yieldCurve.30Y']],
+            real_yield_5y: [['realYields.rea_5y','realYields.rea_5y']],
+            real_yield_10y: [['realYields.rea_10y','realYields.rea_10y']],
+            breakeven_5y: [['realYields.tips_breakeven_5y','realYields.tips_breakeven_5y']],
+            breakeven_10y: [['realYields.tips_breakeven_10y','realYields.tips_breakeven_10y']]
+        };
+
+        codes.forEach(function (code) {
+            const source = live.g10Data && live.g10Data[code];
+            if (!source) return;
+            if (!merged.g10Data[code]) {
+                merged.g10Data[code] = {
+                    name: source.name || code, flag: source.flag || '',
+                    rate: null, inflation: null, macroData: {}, labour: {},
+                    yieldCurve: {}, realYields: {}
+                };
+            }
+            const target = merged.g10Data[code];
+            Object.keys(mapping).forEach(function (key) {
+                if (!verified(code, key)) return;
+                mapping[key].forEach(function (pair) {
+                    const value = getAt(source, pair[0]);
+                    if (typeof value === 'number' && Number.isFinite(value)) {
+                        setAt(target, pair[1], value);
+                    }
+                });
             });
-        }
-        if (live.commodities && live.commodities.gold && typeof live.commodities.gold.price === 'number') {
-            merged.topStats.gold = { value: live.commodities.gold.price };
-        }
-        merged.indicatorMeta = live.indicatorMeta || {};
+            target.name = source.name || target.name || code;
+            target.flag = source.flag || target.flag || '';
+        });
+
+        merged.indicatorMeta = liveMeta;
         merged.liveFields = live.liveFields || {};
         merged.liveDataHealth = live.liveDataHealth || null;
+        merged.extendedDataHealth = live.extendedDataHealth || null;
         merged.lastLiveUpdate = live.lastLiveUpdate || null;
+        if (live.indicatorHistory) merged.indicatorHistory = live.indicatorHistory;
         if (live.fxRates) merged.fxRates = live.fxRates;
         if (live.centralBanks) merged.centralBanks = live.centralBanks;
         if (live.centralBankAnalysis) merged.centralBankAnalysis = live.centralBankAnalysis;
+        if (live.centralBankAnalysisHealth) merged.centralBankAnalysisHealth = live.centralBankAnalysisHealth;
+
+        const extFeeds = live.extendedDataHealth && live.extendedDataHealth.feeds || {};
+        const feedReady = function (name) {
+            const feed = extFeeds[name] || (live.liveDataHealth && live.liveDataHealth.feeds || {})[name];
+            return !!feed && ['ok','healthy','partial'].includes(String(feed.status || '').toLowerCase());
+        };
+        if (live.usTreasury && feedReady('FRED US macro and Treasury')) merged.usTreasury = live.usTreasury;
+        if (live.marketData && feedReady('Twelve Data market quotes')) merged.marketData = live.marketData;
+        if (live.cotData && feedReady('CFTC COT positioning')) merged.cotData = live.cotData;
+        if (live.calendarData && feedReady('FMP economic calendar')) {
+            merged.calendarData = live.calendarData;
+            merged.calendarMeta = live.calendarMeta || {};
+        }
+        if (live.newsData && feedReady('Finnhub forex news')) {
+            merged.newsData = live.newsData;
+            merged.newsMeta = live.newsMeta || {};
+        }
+        if (live.commodities && live.commodities.gold && typeof live.commodities.gold.price === 'number') {
+            merged.topStats = merged.topStats || {};
+            merged.topStats.gold = { value: live.commodities.gold.price };
+        }
         return merged;
     }
-
     function metricIsLive(code, key) {
         const meta = allData.indicatorMeta && allData.indicatorMeta[code]
             ? allData.indicatorMeta[code][key] : null;
