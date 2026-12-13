@@ -1,0 +1,132 @@
+'use strict';
+
+// Offline integration test for the G10 macro data pipeline.
+// Runs with: npm test
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.TWELVEDATA_API_KEY = 'test-key';
+process.env.DATA_SNAPSHOT_DIR = path.join(os.tmpdir(), 'g10-macro-tests-' + process.pid);
+
+const areas = ['USA','EA','GBR','JPN','CAN','AUS','NZL','CHE','SWE','NOR'];
+const bisAreas = ['US','XM','GB','JP','CA','AU','NZ','CH','SE','NO'];
+
+function response(text) {
+  return { ok: true, status: 200, text: async () => text, json: async () => JSON.parse(text) };
+}
+
+function csv(headers, rows) {
+  return [headers].concat(rows).join('\n');
+}
+
+let failGDP = false;
+global.fetch = async function (url) {
+  if (url.includes('WS_CBPOL')) {
+    return response(csv(
+      'FREQ,REF_AREA,UNIT_MEASURE,UNIT_MULT,TITLE,TIME_PERIOD,OBS_VALUE',
+      bisAreas.map((area, i) => 'D,' + area + ',368,0,"Policy rate ' + area + '",2026-12-10,' + (3.0 + i / 10))
+    ));
+  }
+  if (url.includes('DF_PRICES_ALL') && url.includes('.M.')) {
+    return response(csv(
+      'REF_AREA,TIME_PERIOD,OBS_VALUE',
+      ['USA','EA','GBR','JPN','CAN','CHE','SWE','NOR'].map(area => area + ',2026-11,2.5')
+    ));
+  }
+  if (url.includes('DF_PRICES_ALL') && url.includes('.Q.')) {
+    return response(csv(
+      'REF_AREA,TIME_PERIOD,OBS_VALUE',
+      ['AUS','NZL'].map(area => area + ',2026-Q3,3.2')
+    ));
+  }
+  if (url.includes('DF_IALFS_UNE_M')) {
+    return response(csv(
+      'REF_AREA,TIME_PERIOD,OBS_VALUE',
+      areas.map(area => area + ',2026-10,4.1')
+    ));
+  }
+  if (url.includes('DF_QNA_EXPENDITURE_GROWTH_OECD')) {
+    if (failGDP) throw new Error('simulated OECD GDP outage');
+    return response(csv(
+      'REF_AREA,TIME_PERIOD,OBS_VALUE',
+      areas.map(area => area + ',2026-Q3,1.4')
+    ));
+  }
+  if (url.includes('DF_FINMARK')) {
+    return response(csv(
+      'REF_AREA,TIME_PERIOD,OBS_VALUE',
+      areas.map(area => area + ',2026-10,3.8')
+    ));
+  }
+  if (url.includes('api.frankfurter.app')) {
+    return response(JSON.stringify({ date: '2026-12-11', rates: { EUR: 0.9, GBP: 0.8 } }));
+  }
+  if (url.includes('api.twelvedata.com')) {
+    return response(JSON.stringify({ price: '4300.50' }));
+  }
+  throw new Error('Unexpected test URL: ' + url);
+};
+
+const template = {
+  name: 'Switzerland',
+  flag: '🇨🇭',
+  rate: 1.0,
+  inflation: 1.0,
+  macroData: {
+    cpi_yoy: 1.0, unemployment: 2.0, gdpGrowth: 0.5,
+    coreInflation: 0.8, ppi_yoy: 0.2, wageGrowth: 2.0,
+    participationRate: 65.0, manufacturingPmi: 49.0,
+    servicesPmi: 50.0, compositePmi: 49.5
+  },
+  yieldCurve: { '2Y': 0.5, '5Y': 0.7, '10Y': 1.0, spread_2s10s: 50 },
+  realYields: { rea_10y: 0.5, nom_10y: 1.0 },
+  cot: { commercialNet: -1, largeSpecNet: 2, commercialPercent: -1 },
+  surprises: { cisiEconomicSurpriseIndex: 2 }
+};
+
+function makeData() {
+  const currencies = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF'];
+  const g10Data = {};
+  currencies.forEach(code => { g10Data[code] = JSON.parse(JSON.stringify(template)); });
+  return { g10Data, centralBanks: [] };
+}
+
+async function main() {
+  const { refreshLiveData } = require('./dataFetcher');
+  const data = makeData();
+
+  const healthy = await refreshLiveData(data);
+  assert.equal(healthy.status, 'healthy', 'all five primary data feeds should report healthy');
+  assert.equal(healthy.coreFeedsOk, 5);
+  assert.equal(Object.keys(data.g10Data).length, 10, 'SEK and NOK should be added');
+  assert.equal(healthy.countryCoverage['BIS policy rates'].countriesUpdated, 10);
+  assert.equal(healthy.countryCoverage['OECD headline CPI'].countriesUpdated, 10);
+  assert.equal(healthy.countryCoverage['OECD unemployment'].countriesUpdated, 10);
+  assert.equal(healthy.countryCoverage['OECD real GDP'].countriesUpdated, 10);
+  assert.equal(healthy.countryCoverage['OECD 10Y government yields'].countriesUpdated, 10);
+  assert.equal(data.indicatorMeta.USD.policy_rate.status, 'live');
+  assert.equal(data.indicatorMeta.EUR.cpi_yoy.period, '2026-11');
+  assert.equal(data.indicatorMeta.AUD.cpi_yoy.period, '2026-Q3');
+  assert.equal(data.indicatorMeta.NOK.gdp_growth.status, 'live');
+  assert.equal(data.indicatorMeta.SEK.yield_10y.status, 'live');
+  assert.equal(data.g10Data.USD.yieldCurve['10Y'], 3.8);
+  assert.equal(data.centralBanks.length, 10);
+
+  // A feed outage must not silently promote the previous observation to LIVE.
+  failGDP = true;
+  const partial = await refreshLiveData(data);
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.coreFeedsOk, 4);
+  assert.equal(data.indicatorMeta.USD.gdp_growth.status, 'stale');
+  assert.equal(data.indicatorMeta.USD.gdp_growth.period, '2026-Q3');
+
+  fs.rmSync(process.env.DATA_SNAPSHOT_DIR, { recursive: true, force: true });
+  process.stdout.write('PASS: G10 coverage, source periods, SEK/NOK creation, 10Y yields, and stale-feed failure handling.\n');
+}
+
+main().catch(error => {
+  process.stderr.write((error && error.stack ? error.stack : String(error)) + '\n');
+  process.exitCode = 1;
+});
