@@ -393,8 +393,24 @@
         '</div>';
     });
     html += '</div>';
-    html += panelTitle('Central-bank tracker and market-implied expectations', 'Meeting dates, speeches, voting splits and forward-rate probabilities are not invented. Only source-backed statements are shown.');
     const analysis = data().centralBankAnalysis || {};
+    const biasRank = Object.entries(analysis).map(([code,item]) => ({
+      code, item,
+      score: item && item.bias_score != null ? Number(item.bias_score) : NaN
+    })).filter(row => Number.isInteger(row.score) && row.score >= -2 && row.score <= 2 && row.item.bias_reason)
+      .sort((a,b) => b.score - a.score);
+    html += panelTitle('G10 central-bank hawkish / dovish comparison', 'Ranked only when a recent source-linked official statement supports a scored stance. Scores describe the statement, not a market-implied probability or guaranteed future decision.');
+    if (biasRank.length) {
+      html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Rank</th><th>Currency</th><th>Policy bias</th><th>Score</th><th>Reason from statement</th><th>Statement date</th></tr></thead><tbody>';
+      biasRank.forEach((row,index) => {
+        html += '<tr><td>'+(index+1)+'</td><td><strong>'+esc(row.code)+'</strong></td><td>'+esc(row.item.policy_bias||'Unclassified')+
+          '</td><td>'+esc(row.score>0?'+'+row.score:String(row.score))+'</td><td>'+esc(row.item.bias_reason)+'</td><td>'+esc(row.item.source_date||'—')+'</td></tr>';
+      });
+      html += '</tbody></table></div>';
+    } else {
+      html += '<div class="ma-empty">No source-backed bias scores are available yet. The dashboard will not create a hawkish/dovish ranking from seeded rates or generic macro data.</div>';
+    }
+    html += panelTitle('Central-bank tracker and market-implied expectations', 'Official statement summaries are shown with publisher links. Meeting dates, voting splits and forward-rate probabilities are not invented.');
     html += '<div class="ma-grid">';
     CODES.forEach(code => {
       const item = analysis[code];
