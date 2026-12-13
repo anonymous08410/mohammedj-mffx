@@ -1086,9 +1086,9 @@ const server = http.createServer((req, res) => {
       ? data.indicatorHistory[currency][type] || [] : [];
     function periodTime(period) {
       const value = String(period || '');
-      const quarter = value.match(/^(\\d{4})-Q([1-4])$/i);
+      const quarter = value.match(/^(\d{4})-Q([1-4])$/i);
       if (quarter) return Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1) * 3, 1);
-      if (/^\\d{4}-\\d{2}$/.test(value)) return Date.parse(value + '-01T00:00:00Z');
+      if (/^\d{4}-\d{2}$/.test(value)) return Date.parse(value + '-01T00:00:00Z');
       const time = Date.parse(value);
       return Number.isFinite(time) ? time : null;
     }
@@ -1115,7 +1115,7 @@ const server = http.createServer((req, res) => {
     function eventTime(event) {
       if (!event || !event.date) return 0;
       const raw = String(event.date);
-      return Date.parse((raw.includes('T') || /Z$|[+-]\\d\\d:\\d\\d$/.test(raw) ? raw : raw.replace(' ','T') + 'Z')) || 0;
+      return Date.parse((raw.includes('T') || /Z$|[+-]\d\d:\d\d$/.test(raw) ? raw : raw.replace(' ','T') + 'Z')) || 0;
     }
     const matchingEvents = (data.calendarData || []).filter(event =>
       String(event.currency || '').toUpperCase() === currency && eventKeywords[type] &&
