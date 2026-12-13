@@ -30,6 +30,12 @@ global.fetch = async function (url) {
       bisAreas.map((area, i) => 'D,' + area + ',368,0,"Policy rate ' + area + '",2026-12-10,' + (3.0 + i / 10))
     ));
   }
+  if (url.includes('DF_PRICES_HICP')) {
+    return response(csv(
+      'REF_AREA,TIME_PERIOD,OBS_VALUE',
+      ['EA,2026-11,2.4']
+    ));
+  }
   if (url.includes('DF_PRICES_ALL') && url.includes('.M.')) {
     return response(csv(
       'REF_AREA,TIME_PERIOD,OBS_VALUE',
@@ -109,6 +115,7 @@ async function main() {
   assert.equal(healthy.countryCoverage['OECD 10Y government yields'].countriesUpdated, 10);
   assert.equal(data.indicatorMeta.USD.policy_rate.status, 'live');
   assert.equal(data.indicatorMeta.EUR.cpi_yoy.period, '2026-11');
+  assert.match(data.indicatorMeta.EUR.cpi_yoy.source, /HICP/);
   assert.equal(data.indicatorMeta.AUD.cpi_yoy.period, '2026-Q3');
   assert.equal(data.indicatorMeta.NOK.gdp_growth.status, 'live');
   assert.equal(data.indicatorMeta.SEK.yield_10y.status, 'live');
