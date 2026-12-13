@@ -83,6 +83,30 @@ module.exports = {
     typical_impact: 'A higher-than-expected rate can signal labour-market cooling and reduce expected policy rates; a lower rate can have the opposite effect.',
     forex_note: 'Read unemployment with payrolls, participation, hours, wages and revisions. A falling rate caused by lower participation is not necessarily strong.'
   },
+  us_unemployment_cps: {
+    label: 'U.S. unemployment rate (household survey)',
+    what_is_this: 'The monthly unemployment rate from the U.S. Current Population Survey (CPS), using the civilian labour force age 16 and older. It is a different survey from the establishment payroll survey.',
+    why_increase: 'Layoffs, weaker hiring or more people entering the labour force and looking for work can raise the unemployment rate.',
+    why_decrease: 'More people finding work or fewer people seeking work can lower it; falling participation can also reduce the rate without stronger hiring.',
+    typical_impact: 'A higher-than-expected rate can cool expectations for Federal Reserve policy and weigh on USD; a lower reading can support USD when employment and participation confirm strength.',
+    forex_note: 'Read with nonfarm payrolls, participation, employment-population ratio, wages, hours and revisions. CPS and payroll employment are different surveys.'
+  },
+  us_participation_cps: {
+    label: 'U.S. labour-force participation (CPS)',
+    what_is_this: 'The share of the civilian noninstitutional population age 16 and older that is employed or actively seeking work, from the BLS Current Population Survey.',
+    why_increase: 'More people entering or re-entering the labour force can raise participation and expand available labour supply.',
+    why_decrease: 'Retirement, education, illness, demographic shifts or discouraged workers leaving the labour force can lower participation.',
+    typical_impact: 'A rising rate can ease wage pressure by expanding labour supply, but rising participation alongside job growth can signal stronger economic momentum.',
+    forex_note: 'The direction is not automatically USD-positive or negative; compare participation with employment, unemployment, hours and earnings.'
+  },
+  us_employment_population_ratio_cps: {
+    label: 'U.S. employment-population ratio (CPS)',
+    what_is_this: 'The percentage of the civilian noninstitutional population age 16 and older that is employed, from the BLS Current Population Survey.',
+    why_increase: 'More people finding jobs or stronger labour demand can lift the employment-population ratio.',
+    why_decrease: 'Job losses, weaker hiring or people leaving employment can reduce the ratio.',
+    typical_impact: 'A rising ratio generally indicates improved labour utilisation; currency impact depends on wage pressure, productivity and the expected Fed path.',
+    forex_note: 'Compare with participation and the unemployment rate. The household survey is not the same as the establishment payroll count.'
+  },
   wage_growth: {
     label: 'Wage growth',
     what_is_this: 'The rate of change in employee earnings. Measures differ by country and may cover hourly earnings, average weekly earnings, negotiated wages or labour costs.',
