@@ -282,6 +282,123 @@
         document.getElementById('score').innerHTML = html;
     }
 
+    function safeCountryValue(code, key, getter, suffix) {
+        const country = allData.g10Data && allData.g10Data[code];
+        const value = country ? getter(country) : null;
+        return (metricIsLive(code, key) && typeof value === 'number' && Number.isFinite(value)
+            ? fmt(value, suffix || '') : '—') +
+            '<div class="data-meta-line">' + metaLine(code, key) + '</div>';
+    }
+
+    function verifiedCountryCards() {
+        const codes = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
+        let html = '';
+        codes.forEach(function (code) {
+            html += '<div class="card"><div style="font-weight:800;color:var(--accent-purple);margin-bottom:10px;">' + code + '</div>' +
+                '<div class="data-row"><span>Policy rate</span><b>' + safeCountryValue(code, 'policy_rate', function (d) { return d.rate; }, '%') + '</b></div>' +
+                '<div class="data-row"><span>Headline inflation</span><b>' + safeCountryValue(code, 'cpi_yoy', function (d) { return d.macroData && d.macroData.cpi_yoy; }, '%') + '</b></div>' +
+                '<div class="data-row"><span>Real GDP growth YoY</span><b>' + safeCountryValue(code, 'gdp_growth', function (d) { return d.macroData && d.macroData.gdpGrowth; }, '%') + '</b></div>' +
+                '<div class="data-row"><span>Unemployment</span><b>' + safeCountryValue(code, 'unemployment', function (d) { return d.macroData && d.macroData.unemployment; }, '%') + '</b></div>' +
+                '<div class="data-row"><span>10Y nominal yield</span><b>' + safeCountryValue(code, 'yield_10y', function (d) { return d.yieldCurve && d.yieldCurve['10Y']; }, '%') + '</b></div></div>';
+        });
+        return html;
+    }
+
+    function renderDashboard() {
+        let html = '<h3 style="margin-bottom:12px;">📊 G10 Macro Dashboard</h3>';
+        html += '<div class="data-integrity-banner">This overview uses only dated, source-verified observations. Missing or delayed series display as —; source and observation dates appear below each value.</div>';
+        html += '<div class="grid">' + verifiedCountryCards() + '</div>';
+        const fx = allData.fxRates || {};
+        html += '<div class="card" style="margin-top:15px;"><b>ECB reference FX snapshot</b><div class="data-meta-line">' +
+            esc(fx.period ? 'Observation date: ' + fx.period : 'No dated FX reference rate received') + ' · Frankfurter / ECB reference rates</div></div>';
+        document.getElementById('dashboard').innerHTML = html;
+    }
+
+    function renderOverview() {
+        let html = '<h3 style="margin-bottom:12px;">🌍 G10 Overview</h3>';
+        html += '<div class="data-integrity-banner">Policy rate, headline inflation, GDP and unemployment are shown only when dated source observations are available.</div>';
+        html += '<div class="grid">' + verifiedCountryCards() + '</div>';
+        document.getElementById('overview').innerHTML = html;
+    }
+
+    function renderInflation() {
+        const codes = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
+        let html = '<h3 style="margin-bottom:12px;">📈 Inflation</h3>';
+        html += '<div class="data-integrity-banner">Euro-area inflation uses HICP. Other economies use national headline CPI. Core CPI and PPI are not shown numerically until verified feeds are connected.</div><div class="grid">';
+        codes.forEach(function (code) {
+            html += '<div class="card"><b style="color:var(--accent-purple);">' + code + '</b>' +
+                '<div class="data-row"><span>Headline CPI / HICP YoY</span><b>' +
+                safeCountryValue(code, 'cpi_yoy', function (d) { return d.macroData && d.macroData.cpi_yoy; }, '%') + '</b></div>' +
+                '<div class="data-row"><span>Core inflation</span><b>—</b></div><div class="data-meta-line">' + metaLine(code, 'core_inflation') + '</div>' +
+                '<div class="data-row"><span>PPI YoY</span><b>—</b></div><div class="data-meta-line">' + metaLine(code, 'ppi_yoy') + '</div></div>';
+        });
+        html += '</div>';
+        document.getElementById('inflation').innerHTML = html;
+    }
+
+    function renderLabour() {
+        const codes = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
+        let html = '<h3 style="margin-bottom:12px;">👥 Labour market</h3>';
+        html += '<div class="data-integrity-banner">Unemployment uses the OECD harmonised monthly series (15+, both sexes, seasonally adjusted). Wage growth and participation remain unverified.</div><div class="grid">';
+        codes.forEach(function (code) {
+            html += '<div class="card"><b style="color:var(--accent-purple);">' + code + '</b>' +
+                '<div class="data-row"><span>Unemployment</span><b>' +
+                safeCountryValue(code, 'unemployment', function (d) { return d.macroData && d.macroData.unemployment; }, '%') + '</b></div>' +
+                '<div class="data-row"><span>Wage growth</span><b>—</b></div><div class="data-meta-line">' + metaLine(code, 'wage_growth') + '</div>' +
+                '<div class="data-row"><span>Participation</span><b>—</b></div><div class="data-meta-line">' + metaLine(code, 'participation_rate') + '</div></div>';
+        });
+        html += '</div>';
+        document.getElementById('labour').innerHTML = html;
+    }
+
+    function renderPMI() {
+        const codes = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
+        let html = '<h3 style="margin-bottom:12px;">🏭 Purchasing Managers’ Index</h3>';
+        html += '<div class="data-integrity-banner">Previously stored PMI values were illustrative static data. No numeric PMI is shown until a validated survey provider and release date are connected.</div><div class="grid">';
+        codes.forEach(function (code) {
+            html += '<div class="card"><b style="color:var(--accent-purple);">' + code + '</b>' +
+                '<div class="data-row"><span>Manufacturing</span><b>—</b></div><div class="data-meta-line">' + metaLine(code, 'manufacturing_pmi') + '</div>' +
+                '<div class="data-row"><span>Services</span><b>—</b></div><div class="data-meta-line">' + metaLine(code, 'services_pmi') + '</div>' +
+                '<div class="data-row"><span>Composite</span><b>—</b></div></div>';
+        });
+        html += '</div>';
+        document.getElementById('pmi').innerHTML = html;
+    }
+
+    function renderUnavailableSection(id, title, explanation) {
+        const target = document.getElementById(id);
+        if (!target) return;
+        target.innerHTML = '<h3 style="margin-bottom:12px;">' + esc(title) + '</h3>' +
+            '<div class="data-integrity-banner">' + esc(explanation) + '</div>' +
+            '<div class="card"><span class="data-status unverified">UNVERIFIED</span> ' +
+            'This section remains available, but its previous sample values are withheld until validated data and an observation timestamp are available.</div>';
+    }
+
+    function renderPairMatrix() {
+        renderUnavailableSection('pairs', '💱 FX pair matrix', 'The stored sample pair quotes are not live market prices. A verified market-price feed is not connected; daily ECB reference rates are not intraday quotes.');
+    }
+    function renderRiskReward() {
+        renderUnavailableSection('riskreward', '🎯 Risk / Reward setups', 'The previous entries, targets and stops were sample values, not current market setups. They are withheld so they cannot be mistaken for trade plans.');
+    }
+    function renderPairDeepDive() {
+        renderUnavailableSection('pairDeepDive', '📊 Pair deep dive', 'The previous spot prices, biases and conviction scores were static examples. Current market prices and sourced macro inputs are required.');
+    }
+    function renderCurrencyStrength() {
+        renderUnavailableSection('currencyStrength', '🏆 Currency strength', 'The previous rankings were hard-coded examples. A comparable FX return window and documented scoring method are not connected.');
+    }
+    function renderTradingOpportunities() {
+        renderUnavailableSection('tradingOpportunities', '⚡ Trading opportunities', 'The previous BUY/SELL ideas, entries, targets and confidence labels were sample content, not live signals. They are withheld until price data and validated signal logic are connected.');
+    }
+    function renderCross() {
+        renderUnavailableSection('cross', '🔄 Cross-currency analysis', 'Stored cross-market figures have not been verified against dated market observations. ECB reference FX rates are daily reference rates, not live intraday quotes.');
+    }
+    function renderJuice() {
+        renderUnavailableSection('juice', '💜 Macro juice', 'This composite score has no documented auditable formula or validated inputs. Its sample score is withheld pending documented methodology and sources.');
+    }
+    function renderHistory() {
+        renderUnavailableSection('history', '📊 CPI history', 'A historical CPI chart requires dated time-series observations per country. The previous values did not form a verified history and are withheld.');
+    }
+
     function addIntegrityBanners() {
         const sections = document.querySelectorAll('.content');
         sections.forEach(function (section) {
@@ -306,6 +423,19 @@
     window.getMacroScore = getMacroScore;
     window.getScoreClass = getScoreClass;
     window.renderScoreCard = renderScoreCard;
+    window.renderDashboard = renderDashboard;
+    window.renderOverview = renderOverview;
+    window.renderInflation = renderInflation;
+    window.renderLabour = renderLabour;
+    window.renderPMI = renderPMI;
+    window.renderPairMatrix = renderPairMatrix;
+    window.renderRiskReward = renderRiskReward;
+    window.renderPairDeepDive = renderPairDeepDive;
+    window.renderCurrencyStrength = renderCurrencyStrength;
+    window.renderTradingOpportunities = renderTradingOpportunities;
+    window.renderCross = renderCross;
+    window.renderJuice = renderJuice;
+    window.renderHistory = renderHistory;
 
     // The original renderer still handles all existing tabs. Keep all sections,
     // but make data provenance visible and withhold scores built on stale inputs.
