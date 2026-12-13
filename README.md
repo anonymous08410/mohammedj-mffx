@@ -11,7 +11,7 @@ A single-page macroeconomic dashboard for comparing the G10 economies and curren
 | Indicator | Provider | Coverage | Observation cadence / definition |
 |---|---|---:|---|
 | Main central-bank policy rate | BIS Central Bank Policy Rates | 10 G10 economies | Daily or monthly, as supplied by BIS; target or main policy instrument |
-| Headline CPI inflation | OECD Consumer Price Indices | 10 G10 economies | Year-over-year; monthly for most economies and quarterly for Australia/New Zealand |
+| Headline CPI / HICP inflation | OECD Consumer Price Indices and OECD/Eurostat HICP | 10 G10 economies | Euro area uses HICP; monthly for most economies and quarterly for Australia/New Zealand |
 | Unemployment rate | OECD Monthly Unemployment Rates | 10 G10 economies | Monthly, age 15+, both sexes, seasonally adjusted |
 | Real GDP growth | OECD Quarterly National Accounts | 10 G10 economies | Quarterly year-over-year growth (GY), not annualised quarter-on-quarter |
 | 10-year government bond yield | OECD Financial Market | 10 G10 economies | Monthly average, nominal yield, percent per annum |
@@ -36,7 +36,7 @@ Some of these series require country-specific definitions, a licensed survey/dat
 
 - **Policy rate:** BIS-selected main policy instrument. Where the central bank uses a target band, BIS generally reports its midpoint unless the central bank specifies another representative rate. Refer to the BIS source metadata for instrument history and country-specific notes.
 - **Euro area:** OECD's euro-area reference area is used for euro-area macro series; Germany is not used as a proxy. BIS's corresponding policy-rate reference area is selected separately.
-- **CPI:** Headline CPI year-over-year. Australia and New Zealand are reported quarterly by their national statistical systems.
+- **Inflation:** Euro area uses all-items HICP year-over-year, the harmonised measure used for ECB price-stability analysis. Other economies use their headline national CPI year-over-year. Australia and New Zealand are reported quarterly by their national statistical systems.
 - **GDP:** Real GDP, same quarter one year earlier. This differs from annualised quarter-on-quarter GDP growth.
 - **Unemployment:** OECD harmonised monthly rate for persons aged 15+ of both sexes, seasonally adjusted.
 - **10-year yield:** OECD long-term interest rate, representing 10-year government bonds as a monthly average. It is nominal, not a real yield.
