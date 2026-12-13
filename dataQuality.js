@@ -49,6 +49,7 @@
             ['services_pmi', 'Services PMI', function (d) { return d && d.macroData && d.macroData.servicesPmi; }],
             ['yield_2y', '2Y government yield', function (d) { return d && d.yieldCurve && d.yieldCurve['2Y']; }],
             ['yield_10y', '10Y government yield', function (d) { return d && d.yieldCurve && d.yieldCurve['10Y']; }],
+            ['real_yield_10y', '10Y real yield', function (d) { return d && d.realYields && d.realYields.rea_10y; }],
             ['cot', 'COT positioning', function (d) { return d && d.cot && d.cot.largeSpecNet; }]
         ];
 
