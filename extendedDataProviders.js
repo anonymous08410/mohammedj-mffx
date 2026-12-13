@@ -284,6 +284,51 @@ async function fetchOecdParticipation(data) {
   return { countriesUpdated, countriesExpected: 10, source: 'OECD Data Explorer', frequency: 'Quarterly' };
 }
 
+
+
+async function fetchOecdEmploymentRate(data) {
+  const flow = 'OECD.SDD.TPS,DSD_LFS@DF_IALFS_EMP_WAP_Q,1.0/';
+  const key = G10_AREAS + '.EMP_WAP.._Z.Y._T.Y15T64..Q';
+  const start = (new Date().getUTCFullYear() - 5) + '-Q1';
+  const url = OECD_BASE + flow + key + '?startPeriod=' + encodeURIComponent(start) +
+    '&dimensionAtObservation=AllDimensions&format=csvfile';
+  const response = await fetch(url, { headers: { Accept: 'text/csv' } });
+  if (!response.ok) throw new Error('OECD employment-rate HTTP ' + response.status);
+  const rows = parseCsv(await response.text());
+  const mapping = { USA: 'USD', EA: 'EUR', GBR: 'GBP', JPN: 'JPY', CAN: 'CAD',
+    AUS: 'AUD', NZL: 'NZD', CHE: 'CHF', SWE: 'SEK', NOR: 'NOK' };
+  const latest = {};
+  for (const row of rows) {
+    const currency = mapping[row.REF_AREA];
+    const value = Number(row.OBS_VALUE);
+    if (!currency || !row.TIME_PERIOD || !Number.isFinite(value)) continue;
+    if (!latest[currency] || row.TIME_PERIOD > latest[currency].period) {
+      latest[currency] = { period: row.TIME_PERIOD, value };
+    }
+  }
+  let countriesUpdated = 0;
+  for (const [currency, reading] of Object.entries(latest)) {
+    const country = data.g10Data && data.g10Data[currency];
+    if (!country) continue;
+    country.labour = country.labour || {};
+    country.labour.employmentRate = reading.value;
+    const history = rows.filter(row => mapping[row.REF_AREA] === currency && row.TIME_PERIOD &&
+      Number.isFinite(Number(row.OBS_VALUE))).map(row => ({
+        period: row.TIME_PERIOD, value: Number(row.OBS_VALUE)
+      }));
+    writeMeta(data, currency, 'employment_rate', {
+      value: reading.value, period: reading.period, frequency: 'Quarterly',
+      history,
+      source: 'OECD Data Explorer, employment-population rate',
+      sourceUrl: 'https://data-explorer.oecd.org/',
+      definition: 'Employment-population ratio for persons aged 15–64; OECD harmonised quarterly series.',
+      unit: '%'
+    });
+    countriesUpdated++;
+  }
+  return { countriesUpdated, countriesExpected: 10, source: 'OECD Data Explorer', frequency: 'Quarterly' };
+}
+
 function parseCsv(text) {
   const lines = [];
   let row = [], cell = '', quoted = false;
@@ -614,6 +659,7 @@ async function refreshExtendedData(data) {
   await Promise.all([
     run('BLS US labour', () => fetchBlsLabour(data)),
     run('OECD labour participation', () => fetchOecdParticipation(data)),
+    run('OECD employment rate', () => fetchOecdEmploymentRate(data)),
     run('FRED US macro and Treasury', () => fetchFred(data)),
     run('CFTC COT positioning', () => fetchCftcCot(data)),
     run('Twelve Data market quotes', () => fetchTwelveDataMarkets(data)),
@@ -633,4 +679,4 @@ async function refreshExtendedData(data) {
   return data.extendedDataHealth;
 }
 
-module.exports = { refreshExtendedData, fetchBlsLabour, fetchOecdParticipation, fetchFred, fetchCftcCot };
+module.exports = { refreshExtendedData, fetchBlsLabour, fetchOecdParticipation, fetchOecdEmploymentRate, fetchFred, fetchCftcCot };
