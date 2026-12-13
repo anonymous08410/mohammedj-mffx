@@ -1096,7 +1096,10 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({
       currency, type, label: explainer ? explainer.label : type.replace(/_/g, ' '),
       what_is_this: explainer ? explainer.what_is_this : null,
+      why_increase: explainer ? explainer.why_increase : null,
+      why_decrease: explainer ? explainer.why_decrease : null,
       typical_impact: explainer ? explainer.typical_impact : null,
+      forex_note: explainer ? explainer.forex_note : null,
       actual: typeof actual === 'number' && Number.isFinite(actual) ? actual : null,
       previous: previous || null,
       forecast: forecastEvent ? forecastEvent.forecast : null,
