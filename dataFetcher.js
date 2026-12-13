@@ -241,16 +241,24 @@ async function refreshLiveData(data) {
     updatedIndicators++;
   }
 
-  if (feedResults['BIS policy rates']?.status === 'error')
-    for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'policy_rate', feedResults['BIS policy rates'].error);
-  if (feedResults['OECD headline CPI']?.status === 'error')
-    for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'cpi_yoy', feedResults['OECD headline CPI'].error);
-  if (feedResults['OECD unemployment']?.status === 'error')
-    for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'unemployment', feedResults['OECD unemployment'].error);
-  if (feedResults['OECD real GDP']?.status === 'error')
-    for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'gdp_growth', feedResults['OECD real GDP'].error);
-  if (feedResults['OECD 10Y government yields']?.status === 'error')
-    for (const ccy of Object.keys(G10)) recordFailure(data, ccy, 'yield_10y', feedResults['OECD 10Y government yields'].error);
+  const freshnessChecks = [
+    ['BIS policy rates', 'policy_rate', policy],
+    ['OECD headline CPI', 'cpi_yoy', cpi],
+    ['OECD unemployment', 'unemployment', unemployment],
+    ['OECD real GDP', 'gdp_growth', gdp],
+    ['OECD 10Y government yields', 'yield_10y', yields10y]
+  ];
+  for (const [feedName, indicatorKey, rows] of freshnessChecks) {
+    const feed = feedResults[feedName];
+    for (const ccy of Object.keys(G10)) {
+      if (!rows || !Object.prototype.hasOwnProperty.call(rows, ccy)) {
+        const reason = feed && feed.error
+          ? feed.error
+          : 'No dated observation was returned for ' + ccy + ' by ' + feedName;
+        recordFailure(data, ccy, indicatorKey, reason);
+      }
+    }
+  }
 
   const coreFeeds = ['BIS policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP', 'OECD 10Y government yields'];
   const coverage = {};
