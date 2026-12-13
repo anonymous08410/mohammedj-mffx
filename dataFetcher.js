@@ -31,8 +31,9 @@ function ensureIntegrityModel(data) {
     participation_rate: 'Not connected to a verified automatic source; seeded value is not live.',
     manufacturing_pmi: 'PMI requires a licensed/verified provider; seeded value is not live.',
     services_pmi: 'PMI requires a licensed/verified provider; seeded value is not live.',
-    yield_2y: 'Government yield feed is not connected; seeded value is not live.',
-    yield_10y: 'Government yield feed is not connected; seeded value is not live.',
+    yield_2y: 'Two-year government yield feed is not connected; seeded value is not live.',
+    yield_10y: 'OECD monthly nominal ten-year government yield.',
+    real_yield_10y: 'Real ten-year government yield feed is not connected; seeded value is not live.',
     cot: 'CFTC positioning feed is not connected; seeded value is not live.'
   };
   for (const [ccy, config] of Object.entries(G10)) {
