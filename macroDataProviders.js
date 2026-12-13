@@ -136,12 +136,25 @@ function ensureCurrency(data, ccy) {
 function setMeta(data, ccy, key, fields) {
   data.indicatorMeta = data.indicatorMeta || {};
   data.indicatorMeta[ccy] = data.indicatorMeta[ccy] || {};
-  data.indicatorMeta[ccy][key] = Object.assign({}, fields, {
+  const meta = data.indicatorMeta[ccy][key] = Object.assign({}, fields, {
     retrievedAt: new Date().toISOString(),
     status: 'live'
   });
   data.liveFields = data.liveFields || {};
-  data.liveFields[ccy + '.' + key] = data.indicatorMeta[ccy][key].retrievedAt;
+  data.liveFields[ccy + '.' + key] = meta.retrievedAt;
+
+  // Keep observation history by source period, never by polling timestamp.
+  if (meta.period && Number.isFinite(Number(meta.value))) {
+    data.indicatorHistory = data.indicatorHistory || {};
+    data.indicatorHistory[ccy] = data.indicatorHistory[ccy] || {};
+    const history = data.indicatorHistory[ccy][key] || [];
+    const point = { period: meta.period, value: Number(meta.value), source: meta.source, retrievedAt: meta.retrievedAt };
+    const index = history.findIndex(item => item.period === point.period);
+    if (index >= 0) history[index] = point;
+    else history.push(point);
+    history.sort((a, b) => String(a.period).localeCompare(String(b.period)));
+    data.indicatorHistory[ccy][key] = history.slice(-240);
+  }
 }
 
 function csvUrl(base, key, startPeriod) {
