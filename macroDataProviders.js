@@ -3,6 +3,7 @@
 const BIS_POLICY_BASE = 'https://stats.bis.org/api/v1/data/WS_CBPOL/.?startPeriod=';
 const OECD_BASE = 'https://sdmx.oecd.org/public/rest/data/';
 const CPI_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/';
+const HICP_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_HICP,1.0/';
 const LFS_FLOW = 'OECD.SDD.TPS,DSD_LFS@DF_IALFS_UNE_M,1.0/';
 const GDP_FLOW = 'OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1/';
 const FINMARK_FLOW = 'OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/';
@@ -183,39 +184,62 @@ async function fetchBISPolicyRates() {
 }
 
 async function fetchOecdCpi() {
-  // The OECD API documents an unfiltered REF_AREA key followed by frequency,
-  // methodology, measure, unit, expenditure, adjustment and transformation.
-  // This intentionally retrieves all areas then selects the ten economies
-  // by REF_AREA, avoiding Germany-as-a-proxy for the euro area.
+  // National headline CPI for non-euro G10 economies. Australia and New
+  // Zealand publish quarterly CPI; the remaining countries use monthly CPI.
   const jobs = [
-    { key: '.M.N.CPI.PA._T.N.GY', start: '2024-01', frequency: 'Monthly', maxAge: 120 },
-    { key: '.Q.N.CPI.PA._T.N.GY', start: '2024-Q1', frequency: 'Quarterly', maxAge: 190 }
+    {
+      key: 'USA+GBR+JPN+CAN+CHE+SWE+NOR.M.N.CPI.PA._T.N.GY',
+      start: '2024-01',
+      refs: { USD: ['USA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR'] },
+      maxAge: 120,
+      frequency: 'Monthly',
+      definition: 'National headline CPI, total expenditure, year-over-year growth.'
+    },
+    {
+      key: 'AUS+NZL.Q.N.CPI.PA._T.N.GY',
+      start: '2024-Q1',
+      refs: { AUD: ['AUS'], NZD: ['NZL'] },
+      maxAge: 190,
+      frequency: 'Quarterly',
+      definition: 'National headline CPI, total expenditure, year-over-year growth; quarterly publication.'
+    }
   ];
-  const aliases = {
-    USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
-    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
-  };
   const fetched = await Promise.all(jobs.map(async job => ({
-    job,
+    job: job,
     rows: parseCsv(await fetchText(csvUrl(OECD_BASE + CPI_FLOW, job.key, job.start)))
   })));
   const output = {};
   for (const item of fetched) {
-    const latest = latestByArea(item.rows, aliases);
+    const latest = latestByArea(item.rows, item.job.refs);
     for (const [ccy, row] of Object.entries(latest)) {
       if (ageDays(row.TIME_PERIOD) > item.job.maxAge) continue;
-      const old = output[ccy];
-      if (old && (parsePeriodDate(old.period)?.getTime() || 0) >=
-          (parsePeriodDate(row.TIME_PERIOD)?.getTime() || 0)) continue;
       output[ccy] = {
         value: Number(row.OBS_VALUE),
         period: row.TIME_PERIOD,
         frequency: item.job.frequency,
-        source: 'OECD Data Explorer, Consumer price indices (CPIs, HICPs), COICOP 1999',
+        source: 'OECD Data Explorer, Consumer price indices (national CPI)',
         sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_ALL',
-        definition: 'Headline CPI, total expenditure, year-over-year growth; national methodology. Australia and New Zealand use quarterly CPI series.'
+        definition: item.job.definition
       };
     }
+  }
+
+  // The euro area uses the harmonised index of consumer prices (HICP), not
+  // Germany's national CPI and not an unharmonised euro-area CPI proxy.
+  const hicpKey = 'EA.M.HICP.CPI.PA._T.N.GY';
+  const hicpRows = parseCsv(await fetchText(
+    csvUrl(OECD_BASE + HICP_FLOW, hicpKey, '2024-01')
+  ));
+  const euro = latestByArea(hicpRows, { EUR: ['EA'] }).EUR;
+  if (euro && ageDays(euro.TIME_PERIOD) <= 120) {
+    output.EUR = {
+      value: Number(euro.OBS_VALUE),
+      period: euro.TIME_PERIOD,
+      frequency: 'Monthly',
+      source: 'OECD Data Explorer / Eurostat, Euro area Harmonised Index of Consumer Prices (HICP)',
+      sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_HICP',
+      definition: 'Euro area HICP, all-items, year-over-year growth; harmonised measure used for ECB price-stability analysis.'
+    };
   }
   return output;
 }
