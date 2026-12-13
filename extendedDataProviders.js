@@ -357,7 +357,7 @@ function parseCsv(text) {
 
 function fredUrl(seriesId, key) {
   return 'https://api.stlouisfed.org/fred/series/observations?series_id=' + encodeURIComponent(seriesId) +
-    '&api_key=' + encodeURIComponent(key) + '&file_type=json&sort_order=desc&limit=600';
+    '&api_key=' + encodeURIComponent(key) + '&file_type=json&sort_order=desc&limit=2000';
 }
 
 async function fetchFred(data) {
@@ -602,7 +602,9 @@ async function fetchFmpCalendar(data) {
   const key = process.env.FMP_API_KEY;
   if (!key) return { status: 'not_configured', reason: 'FMP_API_KEY is not set.' };
   const now = new Date();
-  const from = now.toISOString().slice(0, 10);
+  const fromDate = new Date(now);
+  fromDate.setUTCDate(fromDate.getUTCDate() - 60);
+  const from = fromDate.toISOString().slice(0, 10);
   const toDate = new Date(now);
   toDate.setUTCDate(toDate.getUTCDate() + 30);
   const to = toDate.toISOString().slice(0, 10);
@@ -669,6 +671,37 @@ async function refreshExtendedData(data) {
     run('Finnhub forex news', () => fetchFinnhubNews(data))
   ]);
 
+  const feedIndicators = {
+    'BLS US labour': ['us_unemployment_cps','us_participation_cps','us_employment_population_ratio_cps',
+      'employment_change','nonfarm_payroll_employment','average_hourly_earnings','average_weekly_hours',
+      'job_openings','hires','quits','layoffs','wage_growth'],
+    'OECD labour participation': ['participation_rate'],
+    'OECD employment rate': ['employment_rate'],
+    'FRED US macro and Treasury': ['pce_yoy','pce_mom','core_pce_yoy','core_pce_mom','yield_2y','yield_10y',
+      'yield_30y','real_yield_5y','real_yield_10y','breakeven_5y','breakeven_10y','initial_claims','continuing_claims']
+  };
+  Object.entries(feedIndicators).forEach(([feedName, indicators]) => {
+    const feed = feeds[feedName] || {};
+    if (['ok','healthy','partial'].includes(String(feed.status || '').toLowerCase())) return;
+    for (const code of Object.keys(data.g10Data || {})) {
+      data.indicatorMeta = data.indicatorMeta || {};
+      data.indicatorMeta[code] = data.indicatorMeta[code] || {};
+      for (const key of indicators) {
+        const meta = data.indicatorMeta[code][key];
+        if (meta && meta.status === 'live') {
+          meta.status = 'stale';
+          meta.lastError = feed.error || feed.reason || (feed.status === 'not_configured'
+            ? 'Provider credentials are not configured.' : 'No new source observation was received.');
+        } else if (!meta) {
+          data.indicatorMeta[code][key] = {
+            status: 'unverified', source: null, sourceUrl: null, period: null,
+            retrievedAt: null, reason: feed.reason || feed.error || (feed.status === 'not_configured'
+              ? 'Provider credentials are not configured.' : 'No verified observation has been received.')
+          };
+        }
+      }
+    }
+  });
   const notConfigured = Object.entries(feeds).filter(([,feed]) => feed && feed.status === 'not_configured').map(([name]) => name);
   data.extendedDataHealth = {
     status: failures.length || notConfigured.length ? 'partial' : 'ok',
