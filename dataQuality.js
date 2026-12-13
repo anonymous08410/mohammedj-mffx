@@ -189,19 +189,131 @@
         return merged;
     }
 
+    function metricIsLive(code, key) {
+        const meta = allData.indicatorMeta && allData.indicatorMeta[code]
+            ? allData.indicatorMeta[code][key] : null;
+        return !!meta && meta.status === 'live';
+    }
+
+    function renderYields() {
+        if (!allData.g10Data) return;
+        let html = '<h3 style="margin-bottom:12px;">📉 Government bond yields</h3>';
+        html += '<div class="data-integrity-banner">Yield-curve values are not yet connected to a validated live source. The stored 2Y, 10Y and spread values are shown as unavailable until source observations and dates are verified.</div><div class="grid">';
+        Object.keys(allData.g10Data).forEach(function (code) {
+            const country = allData.g10Data[code];
+            const yc = country.yieldCurve || {};
+            const y2 = metricIsLive(code, 'yield_2y') && typeof yc['2Y'] === 'number' ? fmt(yc['2Y'], '%') : '—';
+            const y10 = metricIsLive(code, 'yield_10y') && typeof yc['10Y'] === 'number' ? fmt(yc['10Y'], '%') : '—';
+            html += '<div class="card"><b>' + esc(code) + '</b>' +
+                '<div class="data-row"><span>2Y</span><span class="data-value">' + y2 + '</span></div>' +
+                '<div class="data-meta-line">' + metaLine(code, 'yield_2y') + '</div>' +
+                '<div class="data-row"><span>10Y</span><span class="data-value">' + y10 + '</span></div>' +
+                '<div class="data-meta-line">' + metaLine(code, 'yield_10y') + '</div></div>';
+        });
+        html += '</div>';
+        document.getElementById('yields').innerHTML = html;
+    }
+
+    function renderPositioning() {
+        if (!allData.g10Data) return;
+        let html = '<h3 style="margin-bottom:12px;">📍 COT positioning</h3>';
+        html += '<div class="data-integrity-banner">CFTC positioning data is not connected to a verified current feed. The seeded figures and historical examples are not live positioning data.</div><div class="grid">';
+        ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'].forEach(function (code) {
+            html += '<div class="card"><b>' + code + '</b><div class="data-row"><span>Large speculator net</span><span class="data-value">—</span></div>' +
+                '<div class="data-meta-line">' + metaLine(code, 'cot') + '</div></div>';
+        });
+        html += '</div>';
+        document.getElementById('positioning').innerHTML = html;
+    }
+
+    function renderSurprises() {
+        let html = '<h3 style="margin-bottom:12px;">💥 Economic surprises</h3>';
+        html += '<div class="data-integrity-banner">The preloaded surprise-index values are illustrative sample data. A dated, country-comparable economic-surprise source is not connected yet; no live surprise score is published here.</div><div class="grid">';
+        ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'].forEach(function (code) {
+            html += '<div class="card"><b>' + code + '</b><div class="card-value">—</div>' +
+                '<div class="data-meta-line"><span class="data-status unverified">UNVERIFIED</span><small>No validated surprise-index feed.</small></div></div>';
+        });
+        html += '</div>';
+        document.getElementById('surprise').innerHTML = html;
+    }
+
+    function getMacroScore(data) {
+        const code = allData.g10Data
+            ? Object.keys(allData.g10Data).find(function (key) { return allData.g10Data[key] === data; })
+            : null;
+        if (!code) return 'N/A';
+        const required = ['policy_rate','cpi_yoy','unemployment','gdp_growth','yield_10y'];
+        if (!required.every(function (key) { return metricIsLive(code, key); })) return 'N/A';
+        let score = 5;
+        if (data.macroData.gdpGrowth > 1) score += 1;
+        if (data.macroData.unemployment < 4) score += 1;
+        if (data.inflation < 3) score += 0.5;
+        if (data.realYields && data.realYields.rea_10y > 1.5) score += 1;
+        if (data.rate > 3.5) score += 0.5;
+        return Math.min(10, score).toFixed(1);
+    }
+
+    function getScoreClass(score) {
+        if (score === 'N/A' || !Number.isFinite(Number(score))) return 'score-3';
+        if (score >= 8) return 'score-5';
+        if (score >= 6.5) return 'score-4';
+        if (score >= 4.5) return 'score-3';
+        if (score >= 3) return 'score-2';
+        return 'score-1';
+    }
+
+    function renderScoreCard() {
+        if (!allData.g10Data) return;
+        let html = '<h3 style="margin-bottom:12px;">⭐ Macro scorecard</h3>';
+        html += '<div class="data-integrity-banner">A composite score is withheld until its required inputs, including the 10Y yield, have verified source observations. This avoids producing a numeric score from a mix of seeded and live data.</div><div class="scorecard">';
+        Object.keys(allData.g10Data).forEach(function (code) {
+            const country = allData.g10Data[code];
+            const score = getMacroScore(country);
+            const cpi = metricIsLive(code, 'cpi_yoy') ? fmt(country.inflation, '%') : '—';
+            const growth = metricIsLive(code, 'gdp_growth') ? fmt(country.macroData.gdpGrowth, '%') : '—';
+            html += '<div class="scorecard-item"><div class="scorecard-header">' + code + ' — ' + score +
+                (score === 'N/A' ? '' : '/10') + '</div>' +
+                '<div class="score-row"><span>Headline CPI</span><b>' + cpi + '</b></div>' +
+                '<div class="data-meta-line">' + metaLine(code, 'cpi_yoy') + '</div>' +
+                '<div class="score-row"><span>Real GDP YoY</span><b>' + growth + '</b></div>' +
+                '<div class="data-meta-line">' + metaLine(code, 'gdp_growth') + '</div></div>';
+        });
+        html += '</div>';
+        document.getElementById('score').innerHTML = html;
+    }
+
+    function addIntegrityBanners() {
+        const sections = document.querySelectorAll('.content');
+        sections.forEach(function (section) {
+            if (!section.innerHTML || section.id === 'dataQuality') return;
+            if (section.querySelector('.data-integrity-banner')) return;
+            const banner = document.createElement('div');
+            banner.className = 'data-integrity-banner';
+            banner.textContent = 'DATA QUALITY: Only figures marked LIVE in the Data Quality tab have a verified dated source. Other seeded values, yield/COT/PMI metrics, calendar/news samples, rankings and example trading setups are unverified or illustrative; do not treat them as live trading signals.';
+            section.insertBefore(banner, section.firstChild);
+        });
+    }
+
     // Export the helpers for the existing single-page dashboard.
     window.renderDataQuality = renderDataQuality;
     window.indicatorMetaLine = metaLine;
     window.qualityValue = fmt;
     window.renderCentralBanks = renderCentralBanks;
     window.mergeLiveData = mergeLiveData;
+    window.renderYields = renderYields;
+    window.renderPositioning = renderPositioning;
+    window.renderSurprises = renderSurprises;
+    window.getMacroScore = getMacroScore;
+    window.getScoreClass = getScoreClass;
+    window.renderScoreCard = renderScoreCard;
 
-    // The original renderer still handles all existing tabs. Add the audit tab
-    // without changing or removing any original renderers.
+    // The original renderer still handles all existing tabs. Keep all sections,
+    // but make data provenance visible and withhold scores built on stale inputs.
     const existingRenderAllTabs = window.renderAllTabs;
     if (typeof existingRenderAllTabs === 'function') {
         window.renderAllTabs = function () {
             existingRenderAllTabs();
+            addIntegrityBanners();
             renderDataQuality();
         };
     }
