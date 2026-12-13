@@ -209,7 +209,7 @@
       kpi('Market quotes received', String(q.length), 'Requires configured market-data access') +
       kpi('Last data refresh', health.lastRun ? new Date(health.lastRun).toLocaleString() : 'Not received', 'Source observations carry their own dates') +
       '</div>';
-    html += panelTitle('Daily macro briefing', 'Rule-based summary from verified observations; no unsupported currency ranking is generated.');
+    html += panelTitle('Daily macro briefing', 'Rule-based summary from verified observations. Relative FX strength is labelled as a USD-cross proxy and appears only with sufficient quote coverage.');
     const messages = [];
     if (health.status === 'healthy') messages.push('All core feeds currently report complete coverage. Check each indicator’s observation period because official releases are not real-time.');
     else if (health.status === 'partial') messages.push('Core coverage is partial. Some country or indicator readings are missing or stale; review Data Quality before drawing cross-country conclusions.');
@@ -247,7 +247,51 @@
     });
     html += '</tbody></table></div>';
 
-    html += panelTitle('Global macro regime monitor', 'Indicative rules-based classification from verified CPI and real-GDP observations. Not a forecast.');
+    html += panelTitle('Global macro regime monitor', 'G10 unweighted median proxy plus individual economy signals, based only on verified CPI and real GDP. It is not a GDP-weighted global estimate or a forecast.');
+    const regimeInputs = CODES.map(code => {
+      const cpi = liveValue(code,'cpi_yoy','macroData.cpi_yoy');
+      const gdp = liveValue(code,'gdp_growth','macroData.gdpGrowth');
+      const hCpi = (data().indicatorHistory && data().indicatorHistory[code] && data().indicatorHistory[code].cpi_yoy) || [];
+      const hGdp = (data().indicatorHistory && data().indicatorHistory[code] && data().indicatorHistory[code].gdp_growth) || [];
+      return {
+        code, cpi, gdp,
+        cpiRising: cpi !== null && hCpi.length > 1 ? cpi > hCpi[hCpi.length-2].value : null,
+        gdpImproving: gdp !== null && hGdp.length > 1 ? gdp > hGdp[hGdp.length-2].value : null
+      };
+    }).filter(row => row.cpi !== null && row.gdp !== null);
+    const median = values => {
+      const sorted = values.slice().sort((a,b)=>a-b);
+      if (!sorted.length) return null;
+      const mid = Math.floor(sorted.length/2);
+      return sorted.length % 2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+    };
+    const medianCpi = median(regimeInputs.map(row=>row.cpi));
+    const medianGdp = median(regimeInputs.map(row=>row.gdp));
+    const cpiTrendInputs = regimeInputs.filter(row=>row.cpiRising !== null);
+    const gdpTrendInputs = regimeInputs.filter(row=>row.gdpImproving !== null);
+    const inflationAccelerationShare = cpiTrendInputs.length
+      ? cpiTrendInputs.filter(row=>row.cpiRising).length/cpiTrendInputs.length : null;
+    const growthImprovingShare = gdpTrendInputs.length
+      ? gdpTrendInputs.filter(row=>row.gdpImproving).length/gdpTrendInputs.length : null;
+    const inflationAccelerating = inflationAccelerationShare !== null && inflationAccelerationShare >= 0.6;
+    const growthImproving = growthImprovingShare !== null && growthImprovingShare >= 0.5;
+    let aggregateRegime = 'Mixed / transition';
+    if (medianCpi !== null && medianGdp !== null) {
+      if (medianCpi > 2 && inflationAccelerating && growthImproving) aggregateRegime = 'Reflationary pressure';
+      else if (medianCpi > 2 && inflationAccelerating && !growthImproving) aggregateRegime = 'Stagflation risk';
+      else if (medianCpi <= 2 && medianGdp > 1 && !inflationAccelerating) aggregateRegime = 'Goldilocks-like';
+      else if (medianCpi <= 2 && medianGdp <= 1 && !inflationAccelerating) aggregateRegime = 'Disinflation / weak growth';
+    }
+    const aggregateCoverage = Math.round(regimeInputs.length/10*100);
+    const aggregateTransition = inflationAccelerationShare !== null && growthImprovingShare !== null &&
+      ((inflationAccelerating && !growthImproving) || (!inflationAccelerating && growthImproving));
+    html += '<div class="ma-card" style="margin-bottom:12px;"><h3>G10 aggregate · unweighted median proxy</h3>' +
+      '<div class="ma-regime">'+esc(aggregateRegime)+'</div><div class="ma-two-values"><span>Median CPI / HICP</span><b>'+(medianCpi===null?'—':fmt(medianCpi)+'%')+'</b></div>' +
+      '<div class="ma-two-values"><span>Median real GDP growth YoY</span><b>'+(medianGdp===null?'—':fmt(medianGdp)+'%')+'</b></div>' +
+      '<div class="ma-two-values"><span>Evidence coverage</span><b>'+aggregateCoverage+'% · '+regimeInputs.length+'/10 economies</b></div>' +
+      '<p class="ma-note">Evidence coverage measures available verified country inputs; it is not a statistical probability. Inflation acceleration: '+(inflationAccelerationShare===null?'not available':Math.round(inflationAccelerationShare*100)+'% of countries with history')+
+      '. Growth improving: '+(growthImprovingShare===null?'not available':Math.round(growthImprovingShare*100)+'% of countries with history')+'.</p>' +
+      '<p class="ma-note">'+(aggregateTransition?'Transition watch: the inflation and growth trend signals diverge.':'No aggregate inflation/growth divergence is detected from current available history.')+'</p></div>';
     html += '<div class="ma-grid">';
     CODES.forEach(code => {
       const cpi = liveValue(code,'cpi_yoy','macroData.cpi_yoy');
@@ -260,7 +304,6 @@
       }
       const cpiRising = hCpi.length > 1 ? cpi > hCpi[hCpi.length-2].value : null;
       const gdpImproving = hGdp.length > 1 ? gdp > hGdp[hGdp.length-2].value : null;
-      const countryData = data().g10Data && data().g10Data[code] || {};
       const unemployment = liveValue(code,'unemployment','macroData.unemployment');
       const unemploymentHistory = (data().indicatorHistory && data().indicatorHistory[code] && data().indicatorHistory[code].unemployment) || [];
       const unemploymentRising = unemploymentHistory.length > 1 && unemployment !== null
