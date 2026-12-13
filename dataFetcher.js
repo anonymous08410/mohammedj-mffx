@@ -4,6 +4,7 @@
 // separately. Placeholder values are never promoted to LIVE by a successful run.
 
 const providers = require('./macroDataProviders');
+const extendedProviders = require('./extendedDataProviders');
 const G10 = providers.G10;
 const ensureCurrency = providers.ensureCurrency;
 const setMeta = providers.setMeta;
@@ -285,9 +286,17 @@ async function refreshLiveData(data) {
     lastRun: data.lastLiveUpdate,
     note: 'LIVE means a dated observation was retrieved. Other seeded dashboard fields remain UNVERIFIED until a separate licensed or official feed is configured.'
   };
+  // Extended feeds are isolated: a missing optional credential or an outage
+  // must not invalidate the verified core observations above.
+  try {
+    await extendedProviders.refreshExtendedData(data);
+  } catch (error) {
+    data.extendedDataHealth = { status: 'error', lastRun: new Date().toISOString(),
+      failures: [String(error.message || error)] };
+  }
   saveDailySnapshot(data);
   console.log('[dataFetcher] Refresh ' + data.liveDataHealth.status + ': ' +
-    updatedIndicators + ' indicators updated; ' + failures.length + ' feed errors.');
+    updatedIndicators + ' core indicators updated; ' + failures.length + ' core feed errors.');
   return data.liveDataHealth;
 }
 
@@ -296,7 +305,7 @@ function startLiveDataRefresh(data, intervalMinutes) {
   refreshLiveData(data).catch(error => console.error('[dataFetcher] Initial refresh failed:', error.message));
   setInterval(() => {
     refreshLiveData(data).catch(error => console.error('[dataFetcher] Scheduled refresh failed:', error.message));
-  }, (intervalMinutes || 30) * 60 * 1000);
+  }, (intervalMinutes || 15) * 60 * 1000);
 }
 
 module.exports = { startLiveDataRefresh, refreshLiveData, ensureIntegrityModel };
