@@ -154,6 +154,7 @@ async function refreshLiveData(data) {
     runFeed('OECD headline CPI', async () => { const rows = await providers.fetchOecdCpi(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 CPI observations'); return rows; }),
     runFeed('OECD unemployment', async () => { const rows = await providers.fetchOecdUnemployment(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 unemployment observations'); return rows; }),
     runFeed('OECD real GDP', async () => { const rows = await providers.fetchOecdGdp(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 GDP observations'); return rows; }),
+    runFeed('OECD 10Y government yields', async () => { const rows = await providers.fetchOecdLongTermYields(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 10Y yield observations'); return rows; }),
     runFeed('Frankfurter FX reference rates', () => fetchFrankfurterRates('USD'))
   ]);
   const policy = results[0];
