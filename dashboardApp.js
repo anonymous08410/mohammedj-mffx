@@ -228,7 +228,6 @@
     }
     html += '<div class="ma-brief-grid">' + messages.map((message,i) =>
       '<div class="ma-brief"><span class="ma-brief-num">0' + (i+1) + '</span><p>' + esc(message) + '</p></div>').join('') + '</div>';
-    const strength = dailyFxStrength();
     if (strength.pairCoverage >= 7 && strength.values.length >= 7) {
       html += panelTitle('Daily FX strength · USD-cross proxy', 'Average daily percentage moves implied by nine G10/USD pairs where available. This is not an independent broad currency index.');
       html += '<div class="ma-kpi-grid">' + strength.values.map((row,index) =>
