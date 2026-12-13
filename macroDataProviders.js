@@ -159,7 +159,7 @@ function setMeta(data, ccy, key, fields) {
       else history.push(point);
     });
     history.sort((a, b) => String(a.period).localeCompare(String(b.period)));
-    data.indicatorHistory[ccy][key] = history.slice(-240);
+    data.indicatorHistory[ccy][key] = history.slice(-2400);
   }
 }
 
@@ -214,7 +214,7 @@ async function fetchOecdCpi() {
   const jobs = [
     {
       key: 'USA+GBR+JPN+CAN+CHE+SWE+NOR.M.N.CPI.PA._T.N.GY',
-      start: '2024-01',
+      start: (new Date().getUTCFullYear() - 5) + '-01',
       refs: { USD: ['USA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR'] },
       maxAge: 120,
       frequency: 'Monthly',
@@ -222,7 +222,7 @@ async function fetchOecdCpi() {
     },
     {
       key: 'AUS+NZL.Q.N.CPI.PA._T.N.GY',
-      start: '2024-Q1',
+      start: (new Date().getUTCFullYear() - 5) + '-Q1',
       refs: { AUD: ['AUS'], NZD: ['NZL'] },
       maxAge: 190,
       frequency: 'Quarterly',
@@ -255,7 +255,7 @@ async function fetchOecdCpi() {
   // Germany's national CPI and not an unharmonised euro-area CPI proxy.
   const hicpKey = 'EA.M.HICP.CPI.PA._T.N.GY';
   const hicpRows = parseCsv(await fetchText(
-    csvUrl(OECD_BASE + HICP_FLOW, hicpKey, '2024-01')
+    csvUrl(OECD_BASE + HICP_FLOW, hicpKey, (new Date().getUTCFullYear() - 5) + '-01')
   ));
   const euro = latestByArea(hicpRows, { EUR: ['EA'] }).EUR;
   if (euro && ageDays(euro.TIME_PERIOD) <= 120) {
@@ -276,7 +276,7 @@ async function fetchOecdUnemployment() {
   // OECD's published example query: monthly, seasonally adjusted,
   // both sexes, age 15+, all reference areas.
   const key = '..._Z.Y._T.Y_GE15..M';
-  const url = csvUrl(OECD_BASE + LFS_FLOW, key, '2024-01');
+  const url = csvUrl(OECD_BASE + LFS_FLOW, key, (new Date().getUTCFullYear() - 5) + '-01');
   const rows = parseCsv(await fetchText(url));
   const aliases = {
     USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
@@ -305,7 +305,7 @@ async function fetchOecdGdp() {
   // GY is deliberately used instead of G1 (quarter-on-quarter).
   const areas = 'USA+EA+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
   const key = 'Q..' + areas + '.S1..B1GQ......GY.';
-  const url = csvUrl(OECD_BASE + GDP_FLOW, key, '2023-Q1');
+  const url = csvUrl(OECD_BASE + GDP_FLOW, key, (new Date().getUTCFullYear() - 5) + '-Q1');
   const rows = parseCsv(await fetchText(url));
   const aliases = {
     USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
@@ -334,7 +334,7 @@ async function fetchOecdLongTermYields() {
   // government bonds; this is not a 2-year yield or a real yield.
   const areas = 'USA+EA+EA20+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
   const key = areas + '.M.IRLT.PA.....';
-  const url = csvUrl(OECD_BASE + FINMARK_FLOW, key, '2024-01');
+  const url = csvUrl(OECD_BASE + FINMARK_FLOW, key, (new Date().getUTCFullYear() - 5) + '-01');
   const rows = parseCsv(await fetchText(url));
   const aliases = {
     USD: ['USA'], EUR: ['EA','EA20'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
