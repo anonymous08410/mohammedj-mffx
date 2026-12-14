@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  const API_BASE = window.MACRO_API_BASE || 'https://macro-fundamentals-2.onrender.com';
+  const API_BASE = window.MACRO_API_BASE || 'https://mohammedj-mffx.onrender.com';
   const CODES = ['USD','EUR','GBP','JPY','CAD','AUD','NZD','CHF','SEK','NOK'];
   const NAMES = {
     USD:'United States', EUR:'Euro area', GBP:'United Kingdom', JPY:'Japan',
