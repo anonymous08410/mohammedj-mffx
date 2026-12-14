@@ -167,12 +167,11 @@ async function refreshLiveData(data) {
     for (const [ccy, reading] of Object.entries(policy)) {
       if (!G10[ccy]) continue;
       ensureCurrency(data, ccy).rate = reading.value;
-      setMeta(data, ccy, 'policy_rate', {
-        period: reading.period, frequency: reading.frequency,
-        source: reading.source, sourceUrl: reading.sourceUrl,
-        definition: reading.note, refArea: reading.refArea,
-        history: reading.history
-      });
+      // Preserve benchmark range, decision dates, next review date and
+      // source provenance so UI and differential logic use the same metadata.
+      setMeta(data, ccy, 'policy_rate', Object.assign({}, reading, {
+        definition: reading.note || reading.definition
+      }));
       updateCentralBankArray(data, ccy, reading.value, data.indicatorMeta[ccy].policy_rate);
       updatedIndicators++;
     }
