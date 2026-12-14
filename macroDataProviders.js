@@ -164,6 +164,105 @@ async function fetchText(url, timeoutMs) {
   }
 }
 
+async function fetchJson(url, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'Accept': 'application/json, */*;q=0.8', 'User-Agent': 'G10-Macro-Dashboard/2.0' }
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status + ' from ' + new URL(url).hostname);
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const EUROSTAT_API = 'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/';
+
+function eurostatCategoryEntries(dimension) {
+  const index = dimension && dimension.category && dimension.category.index;
+  if (Array.isArray(index)) return index.map((code, position) => [code, position]);
+  if (index && typeof index === 'object') {
+    return Object.entries(index).sort((a, b) => Number(a[1]) - Number(b[1]));
+  }
+  const labels = dimension && dimension.category && dimension.category.label;
+  return labels && typeof labels === 'object' ? Object.keys(labels).map((code, position) => [code, position]) : [];
+}
+
+function normalizeEurostatPeriod(period) {
+  const value = String(period || '');
+  const month = value.match(/^(\\d{4})M(\\d{2})$/);
+  if (month) return month[1] + '-' + month[2];
+  const quarter = value.match(/^(\\d{4})Q([1-4])$/);
+  if (quarter) return quarter[1] + '-Q' + quarter[2];
+  return value;
+}
+
+function parseEurostatJsonStat(dataset) {
+  if (!dataset || !Array.isArray(dataset.id) || !Array.isArray(dataset.size) ||
+      !dataset.dimension || dataset.value === undefined) {
+    throw new Error('Eurostat returned an unsupported JSON-stat dataset structure.');
+  }
+  const timePosition = dataset.id.indexOf('time');
+  if (timePosition < 0) throw new Error('Eurostat response has no time dimension.');
+  const dimensions = dataset.id.map(id => eurostatCategoryEntries(dataset.dimension[id]));
+  const timeEntries = dimensions[timePosition];
+  if (!timeEntries.length) throw new Error('Eurostat response has no time observations.');
+  const records = [];
+  for (const [timeCode, timeIndex] of timeEntries) {
+    let flatIndex = 0;
+    for (let dimensionIndex = 0; dimensionIndex < dataset.id.length; dimensionIndex++) {
+      const id = dataset.id[dimensionIndex];
+      const entries = dimensions[dimensionIndex];
+      const selected = id === 'time' ? timeCode : null;
+      const entry = selected
+        ? entries.find(item => item[0] === selected)
+        : (entries.length ? entries[0] : null);
+      if (!entry) throw new Error('Eurostat response is missing a category for dimension ' + id + '.');
+      flatIndex = flatIndex * Number(dataset.size[dimensionIndex]) + Number(entry[1]);
+    }
+    const raw = Array.isArray(dataset.value)
+      ? dataset.value[flatIndex]
+      : dataset.value[String(flatIndex)];
+    if (raw === null || raw === undefined || raw === ':' || raw === '' || !Number.isFinite(Number(raw))) continue;
+    records.push({ period: normalizeEurostatPeriod(timeCode), value: Number(raw) });
+  }
+  records.sort((a, b) => (parsePeriodDate(a.period)?.getTime() || 0) -
+    (parsePeriodDate(b.period)?.getTime() || 0));
+  return records;
+}
+
+async function fetchEurostatSeries(datasetCode, dimensions) {
+  const url = new URL(datasetCode, EUROSTAT_API);
+  url.searchParams.set('format', 'JSON');
+  url.searchParams.set('lang', 'en');
+  for (const [key, value] of Object.entries(dimensions)) url.searchParams.set(key, value);
+  return parseEurostatJsonStat(await fetchJson(url.toString()));
+}
+
+function eurostatReading(records, options) {
+  if (!records.length) return null;
+  const newest = records[records.length - 1];
+  if (ageDays(newest.period) > options.maxAgeDays) return null;
+  return {
+    value: newest.value,
+    period: newest.period,
+    frequency: options.frequency,
+    source: options.source,
+    sourceUrl: options.sourceUrl,
+    definition: options.definition,
+    unit: options.unit || '%',
+    history: records
+  };
+}
+
+async function eurostatEuroAreaFallback(datasetCode, dimensions, options) {
+  const records = await fetchEurostatSeries(datasetCode, Object.assign({ geo: 'EA21' }, dimensions));
+  return eurostatReading(records, options);
+}
+
 function parsePeriodDate(period) {
   if (!period) return null;
   const quarter = String(period).match(/^(\d{4})-Q([1-4])$/i);
@@ -371,154 +470,242 @@ async function fetchBISPolicyRates() {
 }
 
 async function fetchOecdCpi() {
-  // National headline CPI for non-euro G10 economies. Australia and New
-  // Zealand publish quarterly CPI; the remaining countries use monthly CPI.
-  const jobs = [
-    {
-      key: 'USA+GBR+JPN+CAN+CHE+SWE+NOR.M.N.CPI.PA._T.N.GY',
-      start: (new Date().getUTCFullYear() - 5) + '-01',
-      refs: { USD: ['USA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR'] },
-      maxAge: 120,
-      frequency: 'Monthly',
-      definition: 'National headline CPI, total expenditure, year-over-year growth.'
-    },
-    {
-      key: 'AUS+NZL.Q.N.CPI.PA._T.N.GY',
-      start: (new Date().getUTCFullYear() - 5) + '-Q1',
-      refs: { AUD: ['AUS'], NZD: ['NZL'] },
-      maxAge: 190,
-      frequency: 'Quarterly',
-      definition: 'National headline CPI, total expenditure, year-over-year growth; quarterly publication.'
-    }
-  ];
-  const fetched = await Promise.all(jobs.map(async job => ({
-    job: job,
-    rows: parseCsv(await fetchText(csvUrl(OECD_BASE + CPI_FLOW, job.key, job.start)))
-  })));
   const output = {};
-  for (const item of fetched) {
-    const latest = latestByArea(item.rows, item.job.refs);
-    for (const [ccy, row] of Object.entries(latest)) {
-      if (ageDays(row.TIME_PERIOD) > item.job.maxAge) continue;
-      output[ccy] = {
-        value: Number(row.OBS_VALUE),
-        period: row.TIME_PERIOD,
-        frequency: item.job.frequency,
-        source: 'OECD Data Explorer, Consumer price indices (national CPI)',
-        sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_ALL',
-        definition: item.job.definition,
-        history: item.rows.filter(r => item.job.refs[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
-          Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+  const warnings = [];
+  try {
+    // National headline CPI for non-euro G10 economies. Australia and New
+    // Zealand publish quarterly CPI; the remaining countries use monthly CPI.
+    const jobs = [
+      {
+        key: 'USA+GBR+JPN+CAN+CHE+SWE+NOR.M.N.CPI.PA._T.N.GY',
+        start: (new Date().getUTCFullYear() - 5) + '-01',
+        refs: { USD: ['USA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR'] },
+        maxAge: 120, frequency: 'Monthly',
+        definition: 'National headline CPI, total expenditure, year-over-year growth.'
+      },
+      {
+        key: 'AUS+NZL.Q.N.CPI.PA._T.N.GY',
+        start: (new Date().getUTCFullYear() - 5) + '-Q1',
+        refs: { AUD: ['AUS'], NZD: ['NZL'] },
+        maxAge: 190, frequency: 'Quarterly',
+        definition: 'National headline CPI, total expenditure, year-over-year growth; quarterly publication.'
+      }
+    ];
+    const fetched = await Promise.all(jobs.map(async job => ({
+      job,
+      rows: parseCsv(await fetchText(csvUrl(OECD_BASE + CPI_FLOW, job.key, job.start)))
+    })));
+    for (const item of fetched) {
+      const latest = latestByArea(item.rows, item.job.refs);
+      for (const [ccy, row] of Object.entries(latest)) {
+        if (ageDays(row.TIME_PERIOD) > item.job.maxAge) continue;
+        output[ccy] = {
+          value: Number(row.OBS_VALUE), period: row.TIME_PERIOD, frequency: item.job.frequency,
+          source: 'OECD Data Explorer, Consumer price indices (national CPI)',
+          sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_ALL',
+          definition: item.job.definition,
+          history: item.rows.filter(r => item.job.refs[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+            Number.isFinite(Number(r.OBS_VALUE))).map(r => ({ period:r.TIME_PERIOD, value:Number(r.OBS_VALUE) }))
+        };
+      }
+    }
+
+    // HICP is the correct harmonised price measure for the euro area.
+    const hicpRows = parseCsv(await fetchText(
+      csvUrl(OECD_BASE + HICP_FLOW, 'EA.M.HICP.CPI.PA._T.N.GY', (new Date().getUTCFullYear() - 5) + '-01')
+    ));
+    const euro = latestByArea(hicpRows, { EUR: ['EA'] }).EUR;
+    if (euro && ageDays(euro.TIME_PERIOD) <= 120) {
+      output.EUR = {
+        value: Number(euro.OBS_VALUE), period: euro.TIME_PERIOD, frequency: 'Monthly',
+        source: 'OECD Data Explorer / Eurostat, Euro area HICP',
+        sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_HICP',
+        definition: 'Euro area HICP, all-items, year-over-year growth; harmonised measure used for ECB price-stability analysis.',
+        history: hicpRows.filter(r => r.REF_AREA === 'EA' && r.TIME_PERIOD &&
+          Number.isFinite(Number(r.OBS_VALUE))).map(r => ({ period:r.TIME_PERIOD, value:Number(r.OBS_VALUE) }))
       };
     }
+  } catch (error) {
+    warnings.push('OECD CPI: ' + String(error.message || error));
   }
 
-  // The euro area uses the harmonised index of consumer prices (HICP), not
-  // Germany's national CPI and not an unharmonised euro-area CPI proxy.
-  const hicpKey = 'EA.M.HICP.CPI.PA._T.N.GY';
-  const hicpRows = parseCsv(await fetchText(
-    csvUrl(OECD_BASE + HICP_FLOW, hicpKey, (new Date().getUTCFullYear() - 5) + '-01')
-  ));
-  const euro = latestByArea(hicpRows, { EUR: ['EA'] }).EUR;
-  if (euro && ageDays(euro.TIME_PERIOD) <= 120) {
-    output.EUR = {
-      value: Number(euro.OBS_VALUE),
-      period: euro.TIME_PERIOD,
-      frequency: 'Monthly',
-      source: 'OECD Data Explorer / Eurostat, Euro area Harmonised Index of Consumer Prices (HICP)',
-      sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.TPS&df%5Bid%5D=DSD_PRICES%40DF_PRICES_HICP',
-      definition: 'Euro area HICP, all-items, year-over-year growth; harmonised measure used for ECB price-stability analysis.',
-      history: hicpRows.filter(r => r.REF_AREA === 'EA' && r.TIME_PERIOD &&
-        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
-    };
+  // Eurostat is an independent official distribution API for euro-area HICP.
+  if (!output.EUR) {
+    try {
+      const reading = await eurostatEuroAreaFallback('prc_hicp_minr',
+        { freq:'M', unit:'RCH_A', coicop:'CP00' }, {
+          maxAgeDays:120, frequency:'Monthly',
+          source:'Eurostat HICP, annual rate of change (EA21)',
+          sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/prc_hicp_minr/default/table?lang=en',
+          definition:'Euro area harmonised all-items HICP, annual rate of change; Eurostat official monthly series.'
+        });
+      if (reading) output.EUR = reading;
+      else warnings.push('Eurostat HICP: no sufficiently recent euro-area observation.');
+    } catch (error) {
+      warnings.push('Eurostat HICP fallback: ' + String(error.message || error));
+    }
+  }
+  if (!Object.keys(output).some(code => G10[code])) {
+    throw new Error(warnings.join('; ') || 'No current G10 CPI observations were returned.');
+  }
+  if (warnings.length) {
+    output.status = 'partial';
+    output._feedWarnings = warnings;
   }
   return output;
 }
+
 async function fetchOecdUnemployment() {
-  // OECD's published example query: monthly, seasonally adjusted,
-  // both sexes, age 15+, all reference areas.
-  const key = '..._Z.Y._T.Y_GE15..M';
-  const url = csvUrl(OECD_BASE + LFS_FLOW, key, (new Date().getUTCFullYear() - 5) + '-01');
-  const rows = parseCsv(await fetchText(url));
-  const aliases = {
-    USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
-    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
-  };
-  const latest = latestByArea(rows, aliases);
   const result = {};
-  for (const [ccy, row] of Object.entries(latest)) {
-    if (ageDays(row.TIME_PERIOD) > 120) continue;
-    result[ccy] = {
-      value: Number(row.OBS_VALUE),
-      period: row.TIME_PERIOD,
-      frequency: 'Monthly',
-      source: 'OECD Data Explorer, Monthly unemployment rates',
-      sourceUrl: 'https://data-explorer.oecd.org/s/2ai',
-      definition: 'Unemployment rate, 15+, both sexes, seasonally adjusted; OECD harmonised definition.',
-      history: rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
-        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+  const warnings = [];
+  try {
+    // OECD monthly, seasonally adjusted, both sexes, age 15+.
+    const key = '..._Z.Y._T.Y_GE15..M';
+    const url = csvUrl(OECD_BASE + LFS_FLOW, key, (new Date().getUTCFullYear() - 5) + '-01');
+    const rows = parseCsv(await fetchText(url));
+    const aliases = {
+      USD:['USA'], EUR:['EA'], GBP:['GBR'], JPY:['JPN'], CAD:['CAN'],
+      AUD:['AUS'], NZD:['NZL'], CHF:['CHE'], SEK:['SWE'], NOK:['NOR']
     };
+    const latest = latestByArea(rows, aliases);
+    for (const [ccy, row] of Object.entries(latest)) {
+      if (ageDays(row.TIME_PERIOD) > 120) continue;
+      result[ccy] = {
+        value:Number(row.OBS_VALUE), period:row.TIME_PERIOD, frequency:'Monthly',
+        source:'OECD Data Explorer, Monthly unemployment rates',
+        sourceUrl:'https://data-explorer.oecd.org/s/2ai',
+        definition:'Unemployment rate, age 15+, both sexes, seasonally adjusted; OECD harmonised definition.',
+        history:rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+          Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+      };
+    }
+  } catch (error) {
+    warnings.push('OECD unemployment: ' + String(error.message || error));
+  }
+  if (!result.EUR) {
+    try {
+      const reading = await eurostatEuroAreaFallback('une_rt_m',
+        { freq:'M', age:'Y15-74', s_adj:'SA', unit:'PC_ACT', sex:'T' }, {
+          maxAgeDays:120, frequency:'Monthly',
+          source:'Eurostat monthly harmonised unemployment rate (EA21)',
+          sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/une_rt_m/default/table?lang=en',
+          definition:'Euro area unemployment rate, ages 15–74, both sexes, seasonally adjusted, percent of active population.'
+        });
+      if (reading) result.EUR = reading;
+      else warnings.push('Eurostat unemployment: no sufficiently recent euro-area observation.');
+    } catch (error) {
+      warnings.push('Eurostat unemployment fallback: ' + String(error.message || error));
+    }
+  }
+  if (!Object.keys(result).some(code => G10[code])) throw new Error(warnings.join('; ') || 'No current unemployment observations were returned.');
+  if (warnings.length) {
+    result.status = 'partial';
+    result._feedWarnings = warnings;
   }
   return result;
 }
+
 async function fetchOecdGdp() {
-  // OECD's DSD example places REF_AREA in dimension 3, institutional sector
-  // S1 (total economy), transaction B1GQ (GDP), transformation GY (year-on-year).
-  // GY is deliberately used instead of G1 (quarter-on-quarter).
-  const areas = 'USA+EA+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
-  const key = 'Q..' + areas + '.S1..B1GQ......GY.';
-  const url = csvUrl(OECD_BASE + GDP_FLOW, key, (new Date().getUTCFullYear() - 5) + '-Q1');
-  const rows = parseCsv(await fetchText(url));
-  const aliases = {
-    USD: ['USA'], EUR: ['EA'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
-    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
-  };
-  const latest = latestByArea(rows, aliases);
   const result = {};
-  for (const [ccy, row] of Object.entries(latest)) {
-    if (ageDays(row.TIME_PERIOD) > 210) continue;
-    result[ccy] = {
-      value: Number(row.OBS_VALUE),
-      period: row.TIME_PERIOD,
-      frequency: 'Quarterly',
-      source: 'OECD Data Explorer, Quarterly real GDP growth',
-      sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.NAD&df%5Bid%5D=DSD_NAMAIN1%40DF_QNA_EXPENDITURE_GROWTH_OECD',
-      definition: 'Real GDP growth, same quarter a year earlier (GY); not annualised quarter-on-quarter growth.',
-      history: rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
-        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+  const warnings = [];
+  try {
+    // OECD quarterly real GDP growth, same quarter a year earlier (GY).
+    const areas = 'USA+EA+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
+    const key = 'Q..' + areas + '.S1..B1GQ......GY.';
+    const url = csvUrl(OECD_BASE + GDP_FLOW, key, (new Date().getUTCFullYear() - 5) + '-Q1');
+    const rows = parseCsv(await fetchText(url));
+    const aliases = {
+      USD:['USA'], EUR:['EA'], GBP:['GBR'], JPY:['JPN'], CAD:['CAN'],
+      AUD:['AUS'], NZD:['NZL'], CHF:['CHE'], SEK:['SWE'], NOK:['NOR']
     };
+    const latest = latestByArea(rows, aliases);
+    for (const [ccy, row] of Object.entries(latest)) {
+      if (ageDays(row.TIME_PERIOD) > 210) continue;
+      result[ccy] = {
+        value:Number(row.OBS_VALUE), period:row.TIME_PERIOD, frequency:'Quarterly',
+        source:'OECD Data Explorer, Quarterly real GDP growth',
+        sourceUrl:'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.NAD&df%5Bid%5D=DSD_NAMAIN1%40DF_QNA_EXPENDITURE_GROWTH_OECD',
+        definition:'Real GDP growth, same quarter a year earlier (GY); not annualised quarter-on-quarter growth.',
+        history:rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+          Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+      };
+    }
+  } catch (error) {
+    warnings.push('OECD GDP: ' + String(error.message || error));
+  }
+  if (!result.EUR) {
+    try {
+      const reading = await eurostatEuroAreaFallback('namq_10_gdp',
+        { freq:'Q', unit:'CLV_PCH_SM', na_item:'B1GQ', s_adj:'SCA' }, {
+          maxAgeDays:210, frequency:'Quarterly',
+          source:'Eurostat quarterly real GDP growth (EA21)',
+          sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/namq_10_gdp/default/table?lang=en',
+          definition:'Euro area real GDP growth, same quarter a year earlier; chain-linked volumes, seasonally and calendar adjusted.'
+        });
+      if (reading) result.EUR = reading;
+      else warnings.push('Eurostat GDP: no sufficiently recent euro-area observation.');
+    } catch (error) {
+      warnings.push('Eurostat GDP fallback: ' + String(error.message || error));
+    }
+  }
+  if (!Object.keys(result).some(code => G10[code])) throw new Error(warnings.join('; ') || 'No current GDP observations were returned.');
+  if (warnings.length) {
+    result.status = 'partial';
+    result._feedWarnings = warnings;
   }
   return result;
 }
+
 async function fetchOecdLongTermYields() {
-  // OECD Financial Market dataset: long-term government bond yields,
-  // monthly average, percent per annum. Long-term rates refer to 10-year
-  // government bonds; this is not a 2-year yield or a real yield.
-  const areas = 'USA+EA+EA20+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
-  const key = areas + '.M.IRLT.PA.....';
-  const url = csvUrl(OECD_BASE + FINMARK_FLOW, key, (new Date().getUTCFullYear() - 5) + '-01');
-  const rows = parseCsv(await fetchText(url));
-  const aliases = {
-    USD: ['USA'], EUR: ['EA','EA20'], GBP: ['GBR'], JPY: ['JPN'], CAD: ['CAN'],
-    AUD: ['AUS'], NZD: ['NZL'], CHF: ['CHE'], SEK: ['SWE'], NOK: ['NOR']
-  };
-  const latest = latestByArea(rows, aliases);
   const result = {};
-  for (const [ccy, row] of Object.entries(latest)) {
-    if (ageDays(row.TIME_PERIOD) > 120) continue;
-    const older = result[ccy];
-    if (older && (parsePeriodDate(older.period)?.getTime() || 0) >=
-        (parsePeriodDate(row.TIME_PERIOD)?.getTime() || 0)) continue;
-    result[ccy] = {
-      value: Number(row.OBS_VALUE),
-      period: row.TIME_PERIOD,
-      frequency: 'Monthly average',
-      source: 'OECD Data Explorer, Financial market — long-term interest rates',
-      sourceUrl: 'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.STES&df%5Bid%5D=DSD_STES%40DF_FINMARK',
-      definition: 'Long-term government bond yield for 10-year government bonds; monthly average, percent per annum. Nominal yield, not real yield.',
-      history: rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
-        Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+  const warnings = [];
+  try {
+    // OECD monthly average 10-year government bond yields.
+    const areas = 'USA+EA+EA20+GBR+JPN+CAN+AUS+NZL+CHE+SWE+NOR';
+    const key = areas + '.M.IRLT.PA.....';
+    const url = csvUrl(OECD_BASE + FINMARK_FLOW, key, (new Date().getUTCFullYear() - 5) + '-01');
+    const rows = parseCsv(await fetchText(url));
+    const aliases = {
+      USD:['USA'], EUR:['EA','EA20'], GBP:['GBR'], JPY:['JPN'], CAD:['CAN'],
+      AUD:['AUS'], NZD:['NZL'], CHF:['CHE'], SEK:['SWE'], NOK:['NOR']
     };
+    const latest = latestByArea(rows, aliases);
+    for (const [ccy, row] of Object.entries(latest)) {
+      if (ageDays(row.TIME_PERIOD) > 120) continue;
+      const older = result[ccy];
+      if (older && (parsePeriodDate(older.period)?.getTime() || 0) >=
+          (parsePeriodDate(row.TIME_PERIOD)?.getTime() || 0)) continue;
+      result[ccy] = {
+        value:Number(row.OBS_VALUE), period:row.TIME_PERIOD, frequency:'Monthly average',
+        source:'OECD Data Explorer, Financial market — long-term interest rates',
+        sourceUrl:'https://data-explorer.oecd.org/vis?df%5Bag%5D=OECD.SDD.STES&df%5Bid%5D=DSD_STES%40DF_FINMARK',
+        definition:'Long-term government bond yield for 10-year government bonds; monthly average, percent per annum. Nominal yield, not real yield.',
+        history:rows.filter(r => aliases[ccy].includes(r.REF_AREA) && r.TIME_PERIOD &&
+          Number.isFinite(Number(r.OBS_VALUE))).map(r => ({period:r.TIME_PERIOD,value:Number(r.OBS_VALUE)}))
+      };
+    }
+  } catch (error) {
+    warnings.push('OECD 10Y yields: ' + String(error.message || error));
+  }
+  if (!result.EUR) {
+    try {
+      const reading = await eurostatEuroAreaFallback('irt_lt_mcby_m',
+        { freq:'M', int_rt:'MCBY' }, {
+          maxAgeDays:120, frequency:'Monthly average',
+          source:'Eurostat / ECB euro-area long-term government bond yield (10Y)',
+          sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/irt_lt_mcby_m/default/table?lang=en',
+          definition:'Monthly average 10-year euro-area central government bond yield on the secondary market, nominal, percent per annum; ECB source distributed by Eurostat.'
+        });
+      if (reading) result.EUR = reading;
+      else warnings.push('Eurostat 10Y yield: no sufficiently recent euro-area observation.');
+    } catch (error) {
+      warnings.push('Eurostat 10Y yield fallback: ' + String(error.message || error));
+    }
+  }
+  if (!Object.keys(result).some(code => G10[code])) throw new Error(warnings.join('; ') || 'No current 10Y yield observations were returned.');
+  if (warnings.length) {
+    result.status = 'partial';
+    result._feedWarnings = warnings;
   }
   return result;
 }
