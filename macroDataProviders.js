@@ -544,6 +544,7 @@ async function fetchOecdCpi() {
   }
   if (warnings.length) {
     output.status = 'partial';
+    output.reason = warnings.slice(0, 2).map(item => String(item).slice(0, 180)).join('; ');
     output._feedWarnings = warnings;
   }
   return output;
@@ -593,6 +594,7 @@ async function fetchOecdUnemployment() {
   }
   if (warnings.length) {
     result.status = 'partial';
+    result.reason = warnings.slice(0, 2).map(item => String(item).slice(0, 180)).join('; ');
     result._feedWarnings = warnings;
   }
   return result;
@@ -640,6 +642,7 @@ async function fetchOecdGdp() {
   }
   if (warnings.length) {
     result.status = 'partial';
+    result.reason = warnings.slice(0, 2).map(item => String(item).slice(0, 180)).join('; ');
     result._feedWarnings = warnings;
   }
   return result;
@@ -692,6 +695,7 @@ async function fetchOecdLongTermYields() {
   }
   if (warnings.length) {
     result.status = 'partial';
+    result.reason = warnings.slice(0, 2).map(item => String(item).slice(0, 180)).join('; ');
     result._feedWarnings = warnings;
   }
   return result;
