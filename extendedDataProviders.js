@@ -904,7 +904,9 @@ async function refreshExtendedData(data) {
 
   // Fetch provider payloads sequentially to cap peak memory on small instances.
   const tasks = [
-    ['BLS US labour', () => fetchBlsLabour(data)],
+    ['BLS US labour', () => process.env.FRED_API_KEY
+      ? { status: 'covered_by_fred', reason: 'Official BLS labour series are retrieved through the configured FRED connection; direct BLS quota is bypassed.' }
+      : fetchBlsLabour(data)],
     ['OECD labour participation', () => fetchOecdParticipation(data)],
     ['OECD employment rate', () => fetchOecdEmploymentRate(data)],
     ['FRED US macro and Treasury', () => fetchFred(data)],
@@ -926,17 +928,15 @@ async function refreshExtendedData(data) {
   }
 
   const feedIndicators = {
-    'BLS US labour': { countries: ['USD'], indicators: [
-      'us_unemployment_cps','us_participation_cps','us_employment_population_ratio_cps',
-      'employment_change','nonfarm_payroll_employment','average_hourly_earnings','average_weekly_hours',
-      'job_openings','hires','quits','layoffs','wage_growth'
-    ] },
     'OECD labour participation': { countries: Object.keys(data.g10Data || {}), indicators: ['participation_rate'] },
     'OECD employment rate': { countries: Object.keys(data.g10Data || {}), indicators: ['employment_rate'] },
     'FRED US macro and Treasury': { countries: ['USD'], indicators: [
       'pce_yoy','pce_mom','core_pce_yoy','core_pce_mom','yield_2y',
       'yield_30y','real_yield_5y','real_yield_10y','breakeven_5y','breakeven_10y',
-      'initial_claims','continuing_claims'
+      'initial_claims','continuing_claims','unemployment','participation_rate',
+      'us_unemployment_cps','us_participation_cps','us_employment_population_ratio_cps',
+      'employment_change','nonfarm_payroll_employment','average_hourly_earnings',
+      'average_weekly_hours','job_openings','hires','quits','layoffs','wage_growth'
     ] }
   };
   Object.entries(feedIndicators).forEach(([feedName, spec]) => {
