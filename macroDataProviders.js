@@ -2,7 +2,8 @@
 
 // Restrict the BIS query at source to daily/monthly observations for G10 areas.
 // The previous wildcard key downloaded the global policy-rate dataset before filtering locally.
-const BIS_POLICY_BASE = 'https://stats.bis.org/api/v1/data/WS_CBPOL/D+M.US+XM+GB+JP+CA+AU+NZ+CH+SE+NO?startPeriod=';
+// Query only G10 policy-rate series; frequency and reference area are the two BIS key dimensions.
+const BIS_POLICY_BASE = 'https://stats.bis.org/api/v1/data/WS_CBPOL/';
 const OECD_BASE = 'https://sdmx.oecd.org/public/rest/data/';
 const CPI_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/';
 const HICP_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_HICP,1.0/';
@@ -171,9 +172,33 @@ function csvUrl(base, key, startPeriod) {
 }
 
 async function fetchBISPolicyRates() {
-  const since = new Date(Date.now() - 5 * 365 * 86400000).toISOString().slice(0, 10);
-  const url = BIS_POLICY_BASE + since + '&format=csvfile';
-  const rows = parseCsv(await fetchText(url));
+  // Keep the current daily observation separate from monthly chart history.
+  // A combined five-year daily+monthly query was unnecessarily expensive on
+  // the 512 MB Render instance and could exhaust Node's heap during startup.
+  const areas = Array.from(new Set(Object.values(G10).flatMap(config => config.bis))).join('+');
+  const dailySince = new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10);
+  const monthlySince = new Date(Date.now() - 5 * 365 * 86400000).toISOString().slice(0, 7);
+  const rows = [];
+  const failures = [];
+  const queries = [
+    { frequency: 'daily', key: 'D.' + areas, start: dailySince },
+    { frequency: 'monthly', key: 'M.' + areas, start: monthlySince }
+  ];
+  for (const query of queries) {
+    try {
+      const url = csvUrl(BIS_POLICY_BASE + query.key, query.start);
+      const responseText = await fetchText(url, 12000);
+      const parsedRows = parseCsv(responseText);
+      rows.push(...parsedRows);
+      console.log('[BIS] ' + query.frequency + ' query returned ' + parsedRows.length + ' observations.');
+    } catch (error) {
+      failures.push(query.frequency + ': ' + String(error.message || error));
+      console.error('[BIS] ' + query.frequency + ' query failed:', error.message);
+    }
+  }
+  if (!rows.length) {
+    throw new Error('BIS returned no G10 policy-rate observations. ' + failures.join('; '));
+  }
   const result = {};
   for (const [ccy, config] of Object.entries(G10)) {
     let matches = rows.filter(r => config.bis.includes(r.REF_AREA) && r.OBS_VALUE !== '' && r.OBS_VALUE !== '.' && Number.isFinite(Number(r.OBS_VALUE)));
@@ -206,6 +231,9 @@ async function fetchBISPolicyRates() {
       sourceUrl: 'https://data.bis.org/topics/CBPOL',
       note: 'BIS-selected main policy rate. For target corridors, BIS publishes its selected representative rate, normally the midpoint.'
     };
+  }
+  if (failures.length) {
+    result._feedWarnings = failures;
   }
   return result;
 }
