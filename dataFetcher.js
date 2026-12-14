@@ -47,6 +47,14 @@ function ensureIntegrityModel(data) {
     if (country.rate === undefined) country.rate = null;
     if (country.inflation === undefined) country.inflation = null;
   }
+
+  // Install the date-stamped official benchmarks before the HTTP server starts
+  // accepting requests. This prevents seeded policy values from being exposed
+  // during the asynchronous BIS/history refresh.
+  const officialPolicyReadings = providers.applyOfficialPolicyRateBenchmarks(data);
+  for (const [code, reading] of Object.entries(officialPolicyReadings)) {
+    updateCentralBankArray(data, code, reading.value, data.indicatorMeta[code].policy_rate);
+  }
 }
 
 function recordFailure(data, ccy, key, error) {
