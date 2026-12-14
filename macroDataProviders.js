@@ -186,7 +186,7 @@ async function fetchBISPolicyRates() {
   ];
   for (const query of queries) {
     try {
-      const url = csvUrl(BIS_POLICY_BASE + query.key, query.start);
+      const url = csvUrl(BIS_POLICY_BASE, query.key, query.start);
       const responseText = await fetchText(url, 12000);
       const parsedRows = parseCsv(responseText);
       rows.push(...parsedRows);
