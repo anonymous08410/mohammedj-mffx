@@ -193,9 +193,9 @@ function eurostatCategoryEntries(dimension) {
 
 function normalizeEurostatPeriod(period) {
   const value = String(period || '');
-  const month = value.match(/^(\\d{4})M(\\d{2})$/);
+  const month = value.match(/^(\d{4})M(\d{2})$/);
   if (month) return month[1] + '-' + month[2];
-  const quarter = value.match(/^(\\d{4})Q([1-4])$/);
+  const quarter = value.match(/^(\d{4})Q([1-4])$/);
   if (quarter) return quarter[1] + '-Q' + quarter[2];
   return value;
 }
