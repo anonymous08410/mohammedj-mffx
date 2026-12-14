@@ -654,30 +654,32 @@ async function fetchTwelveDataMarkets(data) {
   if (!key) return { status: 'not_configured', reason: 'TWELVEDATA_API_KEY is not set.' };
   const quotes = {};
   const failures = [];
-  // A small concurrency cap reduces the chance of breaching provider quotas.
-  let cursor = 0;
-  async function worker() {
-    while (cursor < MARKET_SYMBOLS.length) {
-      const symbol = MARKET_SYMBOLS[cursor++];
-      try {
-        const url = 'https://api.twelvedata.com/quote?symbol=' + encodeURIComponent(symbol) + '&apikey=' + encodeURIComponent(key);
-        const json = await getJson(url);
-        if (json.status === 'error' || json.code || (!json.close && !json.price)) {
-          throw new Error(json.message || 'Quote not returned for ' + symbol);
-        }
-        const price = Number(json.close || json.price);
-        if (!Number.isFinite(price)) throw new Error('Invalid quote for ' + symbol);
-        quotes[symbol] = {
-          price, change: Number.isFinite(Number(json.change)) ? Number(json.change) : null,
-          percentChange: Number.isFinite(Number(json.percent_change)) ? Number(json.percent_change) : null,
-          timestamp: json.timestamp || null, retrievedAt: isoNow(), source: 'Twelve Data'
-        };
-      } catch (error) {
-        failures.push(symbol + ': ' + error.message);
+  // Basic accounts are limited to 8 API credits per minute. The dashboard
+  // requests 14 one-credit quote symbols, so start requests at least 8.2s apart
+  // instead of bursting two workers and receiving HTTP 429 for later symbols.
+  const spacingMs = Math.max(0, Number(process.env.TWELVEDATA_REQUEST_SPACING_MS || 8200));
+  for (let index = 0; index < MARKET_SYMBOLS.length; index++) {
+    if (index > 0 && spacingMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, spacingMs));
+    }
+    const symbol = MARKET_SYMBOLS[index];
+    try {
+      const url = 'https://api.twelvedata.com/quote?symbol=' + encodeURIComponent(symbol) + '&apikey=' + encodeURIComponent(key);
+      const json = await getJson(url);
+      if (json.status === 'error' || json.code || (!json.close && !json.price)) {
+        throw new Error(json.message || 'Quote not returned for ' + symbol);
       }
+      const price = Number(json.close || json.price);
+      if (!Number.isFinite(price)) throw new Error('Invalid quote for ' + symbol);
+      quotes[symbol] = {
+        price, change: Number.isFinite(Number(json.change)) ? Number(json.change) : null,
+        percentChange: Number.isFinite(Number(json.percent_change)) ? Number(json.percent_change) : null,
+        timestamp: json.timestamp || null, retrievedAt: isoNow(), source: 'Twelve Data'
+      };
+    } catch (error) {
+      failures.push(symbol + ': ' + error.message);
     }
   }
-  await Promise.all([worker(), worker()]);
   data.marketData = data.marketData || {};
   data.marketData.quotes = Object.assign({}, data.marketData.quotes || {}, quotes);
   data.marketData.lastUpdated = isoNow();
