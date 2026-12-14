@@ -652,8 +652,17 @@
       kpi('Last refresh',health.lastRun ? new Date(health.lastRun).toLocaleString() : 'Not received','Server retrieval time') + '</div>';
     html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Feed</th><th>Status</th><th>Details</th></tr></thead><tbody>';
     Object.entries(feeds).forEach(([name,item]) => {
-      const detail = item.error || item.reason || item.source || (item.countriesUpdated != null ? item.countriesUpdated+' updated' : '') ||
-        (item.symbolsUpdated != null ? item.symbolsUpdated+' symbols' : '') || 'No details returned';
+      const coverage = item.currenciesUpdated != null
+        ? 'TFF ' + item.currenciesUpdated + '/' + (item.currenciesExpected || 10) +
+          '; Legacy ' + (item.legacyCurrenciesUpdated || 0) + '/' + (item.legacyCurrenciesExpected || 10)
+        : item.countriesUpdated != null
+          ? item.countriesUpdated + '/' + (item.countriesExpected || item.countriesUpdated) + ' countries'
+          : item.symbolsUpdated != null
+            ? item.symbolsUpdated + '/' + (item.symbolsExpected || item.symbolsUpdated) + ' symbols' : '';
+      const failureDetails = Array.isArray(item.failures) && item.failures.length
+        ? item.failures.slice(0,3).join('; ') : '';
+      const detail = [item.error || item.reason || '', coverage, failureDetails, item.source || '']
+        .filter(Boolean).join(' · ') || 'No details returned';
       html += '<tr><td><strong>'+esc(name)+'</strong></td><td>'+statusTag(item.status)+'</td><td>'+esc(detail)+'</td></tr>';
     });
     html += '</tbody></table></div>';
