@@ -633,7 +633,13 @@ async function fetchOecdCpi() {
 
   // HICP is the harmonised price measure for the euro area and a number of
   // European G10 economies. Keep it explicitly labelled as HICP, not national CPI.
-  // Prefer Norway's national CPI over the HICP fallback when OECD national CPI is unavailable.\n  if (!output.NOK) {\n    try { output.NOK = await fetchNorwayCpi(); }\n    catch (error) { warnings.push('Norway national CPI fallback: ' + String(error.message || error)); }\n  }\n\n  const geoWarnings = await applyEurostatFallbacks(output, 'prc_hicp_minr',
+  // Prefer Norway's national CPI over the HICP fallback when OECD national CPI is unavailable.
+  if (!output.NOK) {
+    try { output.NOK = await fetchNorwayCpi(); }
+    catch (error) { warnings.push('Norway national CPI fallback: ' + String(error.message || error)); }
+  }
+
+  const geoWarnings = await applyEurostatFallbacks(output, 'prc_hicp_minr',
     {freq:'M',unit:'RCH_A',coicop:'CP00'},
     {EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
       maxAgeDays:120, frequency:'Monthly',
