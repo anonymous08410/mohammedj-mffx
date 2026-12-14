@@ -211,6 +211,9 @@ async function main() {
   assert.equal(data.marketData.quotes['EUR/USD'].price, 1.2345);
   assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'not_configured');
 
+  // Advance the release-feed cache window because this test deliberately
+  // simulates a fresh provider response within the same test process.
+  data.coreFeedLastAttempt = {};
   // An individual country missing from a source response must be marked STALE.
   omitJPYFromCPI = true;
   const countryPartial = await refreshLiveData(data);
@@ -218,6 +221,8 @@ async function main() {
   assert.equal(countryPartial.countryCoverage['OECD headline CPI'].countriesUpdated, 9);
   assert.equal(data.indicatorMeta.JPY.cpi_yoy.status, 'stale');
 
+  // Force a new feed cycle for the outage scenario as well.
+  data.coreFeedLastAttempt = {};
   // A feed outage must not silently promote the previous observation to LIVE.
   omitJPYFromCPI = false;
   failGDP = true;
