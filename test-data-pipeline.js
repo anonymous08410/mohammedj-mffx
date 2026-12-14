@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 process.env.TWELVEDATA_API_KEY = 'test-key';
+process.env.BLS_API_KEY = 'offline-test-key';
 delete process.env.FRED_API_KEY;
 delete process.env.FMP_API_KEY;
 delete process.env.FINNHUB_API_KEY;
@@ -26,8 +27,16 @@ function csv(headers, rows) {
 
 let failGDP = false;
 let omitJPYFromCPI = false;
+let blsV1FallbackCalls = 0;
 global.fetch = async function (url, options) {
-  if (String(url).includes('api.bls.gov/publicAPI/v1/timeseries/data/') || String(url).includes('api.bls.gov/publicAPI/v2/timeseries/data/')) {
+  if (String(url).includes('api.bls.gov/publicAPI/v2/timeseries/data/')) {
+    return response(JSON.stringify({
+      status: 'REQUEST_NOT_PROCESSED',
+      message: ['Daily threshold for total number of requests allocated to the user with registration key has been reached.']
+    }));
+  }
+  if (String(url).includes('api.bls.gov/publicAPI/v1/timeseries/data/')) {
+    blsV1FallbackCalls++;
     const request = JSON.parse(options.body);
     const series = request.seriesid.map(id => {
       const values = {
@@ -182,6 +191,7 @@ async function main() {
   const healthy = await refreshLiveData(data);
   assert.equal(healthy.status, 'healthy', 'all five primary data feeds should report healthy');
   assert.equal(healthy.coreFeedsOk, 5);
+  assert.ok(blsV1FallbackCalls >= 1, 'BLS should fall back to public v1 when the registered v2 daily quota is exhausted');
   assert.equal(Object.keys(data.g10Data).length, 10, 'SEK and NOK should be added');
   assert.equal(healthy.countryCoverage['BIS policy rates'].countriesUpdated, 10);
   assert.equal(healthy.countryCoverage['OECD headline CPI'].countriesUpdated, 10);
