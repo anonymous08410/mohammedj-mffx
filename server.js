@@ -993,16 +993,19 @@ startCentralBankAnalysis(data, 24); // central bank statement analysis, once/day
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Content-Type', 'application/json');
+  // Route on pathname only so tracking/query parameters never bypass endpoints.
+  const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = requestUrl.pathname;
 
-  if (req.url === '/api/dashboard') {
+  if (pathname === '/api/dashboard') {
     res.writeHead(200);
     res.end(JSON.stringify(data));
-  } else if (req.url.startsWith('/api/currency/')) {
-    const currency = req.url.split('/')[3].toUpperCase();
+  } else if (pathname.startsWith('/api/currency/')) {
+    const currency = pathname.split('/')[3].toUpperCase();
     res.writeHead(200);
     res.end(JSON.stringify(data.g10Data[currency] || { error: 'Not found' }));
-  } else if (req.url === '/api/compare') {
-    const params = new URL(req.url, 'http://localhost').searchParams;
+  } else if (pathname === '/api/compare') {
+    const params = requestUrl.searchParams;
     const c1 = params.get('c1');
     const c2 = params.get('c2');
     res.writeHead(200);
@@ -1010,7 +1013,7 @@ const server = http.createServer(async (req, res) => {
       c1: data.g10Data[c1],
       c2: data.g10Data[c2]
     }));
-  } else if (req.url === '/api/health') {
+  } else if (pathname === '/api/health') {
     const memory = process.memoryUsage();
     res.writeHead(200);
     res.end(JSON.stringify({
@@ -1026,15 +1029,15 @@ const server = http.createServer(async (req, res) => {
       extendedDataHealth: data.extendedDataHealth || null,
       centralBankAnalysisHealth: data.centralBankAnalysisHealth || null
     }));
-  } else if (req.url === '/api/calendar') {
+  } else if (pathname === '/api/calendar') {
     res.writeHead(200);
     res.end(JSON.stringify({ events: data.calendarData || [], meta: data.calendarMeta || { status: 'not_configured' } }));
-  } else if (req.url === '/api/news') {
+  } else if (pathname === '/api/news') {
     res.writeHead(200);
     res.end(JSON.stringify({ articles: data.newsData || [], meta: data.newsMeta || { status: 'not_configured' } }));
-  } else if (req.url.startsWith('/api/indicator')) {
+  } else if (pathname.startsWith('/api/indicator')) {
     // /api/indicator?type=cpi_yoy&currency=USD&months=12
-    const parsed = new URL(req.url, `http://${req.headers.host}`);
+    const parsed = requestUrl;
     const type = parsed.searchParams.get('type');
     const currency = (parsed.searchParams.get('currency') || 'USD').toUpperCase();
     const requestedMonths = Number(parsed.searchParams.get('months') || 12);
@@ -1169,8 +1172,8 @@ const server = http.createServer(async (req, res) => {
       usTreasury: currency === 'USD' ? data.usTreasury || {} : null,
       cot: data.cotData && data.cotData[currency] ? data.cotData[currency] : null
     }));
-  } else if (req.url.startsWith('/api/event-reactions')) {
-    const parsed = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  } else if (pathname.startsWith('/api/event-reactions')) {
+    const parsed = requestUrl;
     const type = parsed.searchParams.get('type') || '';
     const currency = (parsed.searchParams.get('currency') || 'USD').toUpperCase();
     const key = process.env.TWELVEDATA_API_KEY;
@@ -1264,9 +1267,9 @@ const server = http.createServer(async (req, res) => {
       currency,type,results,source:'Twelve Data hourly time-series; event calendar: FMP',
       note:'Price moves are observed changes from the last hourly close at/before the event to the first available closes at/after +1h and +24h. They are not causal attribution.'
     }));
-  } else if (req.url.startsWith('/api/central-bank')) {
+  } else if (pathname.startsWith('/api/central-bank')) {
     // /api/central-bank?currency=USD
-    const parsed = new URL(req.url, `http://${req.headers.host}`);
+    const parsed = requestUrl;
     const currency = parsed.searchParams.get('currency');
     const analysis = data.centralBankAnalysis ? data.centralBankAnalysis[currency] : null;
 
