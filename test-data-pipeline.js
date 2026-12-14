@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { getPolicyRateStatus } = require('./macroDataProviders');
+const { getPolicyRateStatus, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp, fetchOecdLongTermYields } = require('./macroDataProviders');
 
 process.env.TWELVEDATA_API_KEY = 'test-key';
 process.env.TWELVEDATA_REQUEST_SPACING_MS = '0'; // keep offline mocked tests fast
@@ -27,10 +27,67 @@ function csv(headers, rows) {
   return [headers].concat(rows).join('\n');
 }
 
+function makeEurostatJsonStat(datasetCode) {
+  const specs = {
+    prc_hicp_minr: {
+      ids:['freq','unit','coicop','geo','time'],
+      codes:{freq:['M'],unit:['RCH_A'],coicop:['CP00'],geo:['EA21'],time:['2026M10','2026M11']},
+      values:[2.3,2.4]
+    },
+    une_rt_m: {
+      ids:['freq','age','s_adj','unit','sex','geo','time'],
+      codes:{freq:['M'],age:['Y15-74'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA21'],time:['2026M09','2026M10']},
+      values:[6.4,6.3]
+    },
+    namq_10_gdp: {
+      ids:['freq','unit','na_item','s_adj','geo','time'],
+      codes:{freq:['Q'],unit:['CLV_PCH_SM'],na_item:['B1GQ'],s_adj:['SCA'],geo:['EA21'],time:['2026Q2','2026Q3']},
+      values:[1.2,1.3]
+    },
+    irt_lt_mcby_m: {
+      ids:['freq','int_rt','geo','time'],
+      codes:{freq:['M'],int_rt:['MCBY'],geo:['EA21'],time:['2026M09','2026M10']},
+      values:[2.8,2.9]
+    }
+  };
+  const spec = specs[datasetCode];
+  if (!spec) throw new Error('Unexpected Eurostat dataset in test: ' + datasetCode);
+  const size = spec.ids.map(id => spec.codes[id].length);
+  const dimension = {};
+  for (const id of spec.ids) {
+    const codes = spec.codes[id];
+    dimension[id] = {
+      label:id,
+      category:{
+        index:Object.fromEntries(codes.map((code,index) => [code,index])),
+        label:Object.fromEntries(codes.map(code => [code,code]))
+      }
+    };
+  }
+  const values = {};
+  for (let timeIndex=0; timeIndex<spec.codes.time.length; timeIndex++) {
+    let flatIndex = 0;
+    for (let dimensionIndex=0; dimensionIndex<spec.ids.length; dimensionIndex++) {
+      flatIndex = flatIndex * size[dimensionIndex] +
+        (spec.ids[dimensionIndex] === 'time' ? timeIndex : 0);
+    }
+    values[String(flatIndex)] = spec.values[timeIndex];
+  }
+  return {version:'2.0',class:'dataset',id:spec.ids,size,dimension,value:values};
+}
+
 let failGDP = false;
 let omitJPYFromCPI = false;
+let failOecdFeeds = false;
 let blsV1FallbackCalls = 0;
 global.fetch = async function (url, options) {
+  if (failOecdFeeds && String(url).includes('sdmx.oecd.org')) {
+    throw new Error('HTTP 429 from sdmx.oecd.org');
+  }
+  if (String(url).includes('ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/')) {
+    const datasetCode = new URL(String(url)).pathname.split('/').pop();
+    return response(JSON.stringify(makeEurostatJsonStat(datasetCode)));
+  }
   if (String(url).includes('api.stlouisfed.org/fred/series/observations')) {
     const seriesId = new URL(String(url)).searchParams.get('series_id');
     const latestDate = '2026-11-01';
@@ -323,6 +380,34 @@ async function main() {
   assert.equal(data.cotData.USD.latest.leveragedNet, 2000);
   assert.equal(data.marketData.quotes['EUR/USD'].price, 1.2345);
   assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'ok');
+
+  // When OECD's SDMX endpoint is blocked, only the verified Eurostat euro-area
+  // series should be returned. No synthetic values or 10/10 coverage is allowed.
+  failOecdFeeds = true;
+  const [fallbackCpi, fallbackUnemployment, fallbackGdp, fallbackYields] = await Promise.all([
+    fetchOecdCpi(), fetchOecdUnemployment(), fetchOecdGdp(), fetchOecdLongTermYields()
+  ]);
+  failOecdFeeds = false;
+  assert.equal(fallbackCpi.EUR.value, 2.4);
+  assert.equal(fallbackCpi.EUR.period, '2026-11');
+  assert.match(fallbackCpi.EUR.source, /Eurostat/);
+  assert.equal(fallbackCpi.status, 'partial');
+  assert.equal(fallbackCpi.USD, undefined);
+  assert.equal(fallbackUnemployment.EUR.value, 6.3);
+  assert.equal(fallbackUnemployment.EUR.period, '2026-10');
+  assert.match(fallbackUnemployment.EUR.source, /Eurostat/);
+  assert.equal(fallbackUnemployment.status, 'partial');
+  assert.equal(fallbackUnemployment.USD, undefined);
+  assert.equal(fallbackGdp.EUR.value, 1.3);
+  assert.equal(fallbackGdp.EUR.period, '2026-Q3');
+  assert.match(fallbackGdp.EUR.source, /Eurostat/);
+  assert.equal(fallbackGdp.status, 'partial');
+  assert.equal(fallbackGdp.USD, undefined);
+  assert.equal(fallbackYields.EUR.value, 2.9);
+  assert.equal(fallbackYields.EUR.period, '2026-10');
+  assert.match(fallbackYields.EUR.source, /Eurostat/);
+  assert.equal(fallbackYields.status, 'partial');
+  assert.equal(fallbackYields.USD, undefined);
 
   // Advance the release-feed cache window because this test deliberately
   // simulates a fresh provider response within the same test process.
