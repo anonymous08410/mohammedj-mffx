@@ -122,7 +122,22 @@ async function refreshLiveData(data) {
   const failures = [];
   let updatedIndicators = 0;
 
+  const coreRefreshIntervalMs = 6 * 60 * 60 * 1000; // release-based macro series do not need 15-minute polling
+  data.coreFeedLastAttempt = data.coreFeedLastAttempt || {};
   async function runFeed(name, action) {
+    const previous = data.liveDataHealth && data.liveDataHealth.feeds && data.liveDataHealth.feeds[name];
+    const lastAttempt = Date.parse(data.coreFeedLastAttempt[name] || '');
+    if (previous && Number.isFinite(lastAttempt) && Date.now() - lastAttempt < coreRefreshIntervalMs) {
+      feedResults[name] = Object.assign({}, previous, {
+        cached: true, lastAttempt: data.coreFeedLastAttempt[name]
+      });
+      return null;
+    }
+    data.coreFeedLastAttempt[name] = new Date().toISOString();
+    const before = process.memoryUsage();
+    console.log('[dataFetcher] ' + name + ' start; heap=' +
+      Math.round(before.heapUsed / 1024 / 1024) + 'MB, rss=' +
+      Math.round(before.rss / 1024 / 1024) + 'MB.');
     try {
       feedResults[name] = Object.assign({ status: 'ok' }, await action());
       return feedResults[name];
@@ -131,23 +146,22 @@ async function refreshLiveData(data) {
       failures.push(name + ': ' + feedResults[name].error);
       console.error('[dataFetcher] ' + name + ' failed:', feedResults[name].error);
       return null;
+    } finally {
+      const after = process.memoryUsage();
+      console.log('[dataFetcher] ' + name + ' end; heap=' +
+        Math.round(after.heapUsed / 1024 / 1024) + 'MB, rss=' +
+        Math.round(after.rss / 1024 / 1024) + 'MB.');
     }
   }
 
-  const results = await Promise.all([
-    runFeed('BIS policy rates', async () => { const rows = await providers.fetchBISPolicyRates(); if (!Object.keys(rows).length) throw new Error('BIS returned no matching G10 policy-rate observations'); return rows; }),
-    runFeed('OECD headline CPI', async () => { const rows = await providers.fetchOecdCpi(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 CPI observations'); return rows; }),
-    runFeed('OECD unemployment', async () => { const rows = await providers.fetchOecdUnemployment(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 unemployment observations'); return rows; }),
-    runFeed('OECD real GDP', async () => { const rows = await providers.fetchOecdGdp(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 GDP observations'); return rows; }),
-    runFeed('OECD 10Y government yields', async () => { const rows = await providers.fetchOecdLongTermYields(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 10Y yield observations'); return rows; }),
-    runFeed('Frankfurter FX reference rates', () => fetchFrankfurterRates('USD'))
-  ]);
-  const policy = results[0];
-  const cpi = results[1];
-  const unemployment = results[2];
-  const gdp = results[3];
-  const yields10y = results[4];
-  const fx = results[5];
+  // Run large provider downloads one at a time to avoid simultaneous CSV/JSON
+  // payloads exhausting the small Render instance's Node heap.
+  const policy = await runFeed('BIS policy rates', async () => { const rows = await providers.fetchBISPolicyRates(); if (!Object.keys(rows).length) throw new Error('BIS returned no matching G10 policy-rate observations'); return rows; });
+  const cpi = await runFeed('OECD headline CPI', async () => { const rows = await providers.fetchOecdCpi(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 CPI observations'); return rows; });
+  const unemployment = await runFeed('OECD unemployment', async () => { const rows = await providers.fetchOecdUnemployment(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 unemployment observations'); return rows; });
+  const gdp = await runFeed('OECD real GDP', async () => { const rows = await providers.fetchOecdGdp(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 GDP observations'); return rows; });
+  const yields10y = await runFeed('OECD 10Y government yields', async () => { const rows = await providers.fetchOecdLongTermYields(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 10Y yield observations'); return rows; });
+  const fx = await runFeed('Frankfurter FX reference rates', () => fetchFrankfurterRates('USD'));
 
   if (policy) {
     for (const [ccy, reading] of Object.entries(policy)) {
@@ -226,6 +240,7 @@ async function refreshLiveData(data) {
   ];
   for (const [feedName, indicatorKey, rows] of freshnessChecks) {
     const feed = feedResults[feedName];
+    if (feed && feed.cached) continue;
     for (const ccy of Object.keys(G10)) {
       if (!rows || !Object.prototype.hasOwnProperty.call(rows, ccy)) {
         const reason = feed && feed.error
