@@ -229,7 +229,7 @@ async function main() {
   // before any asynchronous provider refresh has completed.
   const bootstrapData = makeData();
   bootstrapData.g10Data.USD.rate = 3.75;
-  ensureIntegrityModel(bootstrapData);
+  ensureIntegrityModel(bootstrapData, '2026-12-14');
   assert.equal(bootstrapData.g10Data.USD.rate, 4.125);
   assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.status, 'live');
   assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.rateLower, 4.00);
@@ -258,10 +258,23 @@ async function main() {
     USD: 4.125, EUR: 2.50, GBP: 4.00, JPY: 1.25, CAD: 2.75,
     AUD: 4.85, NZD: 3.00, CHF: 0.00, SEK: 2.00, NOK: 4.50
   };
+  const nextDecisionDates = {
+    USD:'2027-01-27', EUR:'2026-12-17', GBP:'2026-12-17', JPY:'2026-12-18',
+    CAD:'2027-01-27', AUD:'2027-02-09', NZD:'2027-02-10',
+    CHF:'2027-03-18', SEK:'2026-12-16', NOK:'2026-12-17'
+  };
   for (const [code, expected] of Object.entries(expectedPolicyRates)) {
     assert.equal(data.g10Data[code].rate, expected, code + ' official policy benchmark');
-    assert.equal(data.indicatorMeta[code].policy_rate.status, 'live', code + ' policy rate should be live before its next decision');
+    assert.equal(bootstrapData.indicatorMeta[code].policy_rate.status, 'live', code + ' should be live on the 14 December reference date');
+    assert.equal(bootstrapData.indicatorMeta[code].policy_rate.nextDecisionDate, nextDecisionDates[code], code + ' next publication date');
+    assert.ok(bootstrapData.indicatorMeta[code].policy_rate.sourceUrl, code + ' official source URL must be present');
   }
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-11-04',nextDecisionDate:'2026-12-16'}, '2026-12-15'), 'live');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-11-04',nextDecisionDate:'2026-12-16'}, '2026-12-16'), 'stale');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-10-29',nextDecisionDate:'2026-12-17'}, '2026-12-16'), 'live');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-10-29',nextDecisionDate:'2026-12-17'}, '2026-12-17'), 'stale');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-09-18',nextDecisionDate:'2026-12-18'}, '2026-12-17'), 'live');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-09-18',nextDecisionDate:'2026-12-18'}, '2026-12-18'), 'stale');
   assert.equal(data.indicatorMeta.USD.policy_rate.rateLower, 4.00);
   assert.equal(data.indicatorMeta.USD.policy_rate.rateUpper, 4.25);
   assert.equal(data.indicatorMeta.USD.policy_rate.benchmark, 'Federal funds target-range midpoint');
