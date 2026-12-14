@@ -356,22 +356,29 @@ function parseCsv(text) {
 }
 
 function fredUrl(seriesId, key) {
+  // Keep enough history for the dashboard charts without requesting the API's
+  // default maximum. Daily yields need about 18 months; monthly PCE needs 10y;
+  // weekly claims need about 6.5y.
+  const limit = ['PCEPI','PCEPILFE'].includes(seriesId) ? 120
+    : ['ICSA','CCSA'].includes(seriesId) ? 350 : 400;
   return 'https://api.stlouisfed.org/fred/series/observations?series_id=' + encodeURIComponent(seriesId) +
-    '&api_key=' + encodeURIComponent(key) + '&file_type=json&sort_order=desc&limit=2000';
+    '&api_key=' + encodeURIComponent(key) + '&file_type=json&sort_order=desc&limit=' + limit;
 }
 
 async function fetchFred(data) {
   const key = process.env.FRED_API_KEY;
   if (!key) return { status: 'not_configured', reason: 'FRED_API_KEY is not set.' };
   const ids = ['DGS2','DGS10','DGS30','DFII5','DFII10','T5YIE','T10YIE','PCEPI','PCEPILFE','ICSA','CCSA'];
-  const results = await Promise.all(ids.map(async id => {
+  const series = {};
+  // Avoid retaining eleven simultaneous HTTP response bodies and parsed
+  // arrays in memory on the 512 MB free instance.
+  for (const id of ids) {
     const json = await getJson(fredUrl(id, key));
     const rows = (json.observations || []).filter(row => row.value !== '.' && Number.isFinite(Number(row.value)));
     rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
     if (!rows.length) throw new Error('FRED series returned no numeric observations: ' + id);
-    return [id, rows];
-  }));
-  const series = Object.fromEntries(results);
+    series[id] = rows;
+  }
   const usd = data.g10Data && data.g10Data.USD;
   const latest = id => ({ value: Number(series[id][0].value), period: series[id][0].date });
   data.usTreasury = data.usTreasury || {};
@@ -517,12 +524,14 @@ async function fetchCftcCot(data) {
     url.searchParams.set('$where',soqlWhere);
     return url.toString();
   }
-  const [tffRows, legacyResult] = await Promise.all([
-    getJson(cotUrl('gpe5-46if'), { headers: { Accept: 'application/json' } }),
-    getJson(cotUrl('6dca-aqww'), { headers: { Accept: 'application/json' } })
-      .then(rows => ({ rows, error: null }))
-      .catch(error => ({ rows: [], error: String(error.message || error) }))
-  ]);
+  const tffRows = await getJson(cotUrl('gpe5-46if'), { headers: { Accept: 'application/json' } });
+  let legacyResult;
+  try {
+    const rows = await getJson(cotUrl('6dca-aqww'), { headers: { Accept: 'application/json' } });
+    legacyResult = { rows, error: null };
+  } catch (error) {
+    legacyResult = { rows: [], error: String(error.message || error) };
+  }
   if (!Array.isArray(tffRows)) throw new Error('CFTC TFF response is not an array');
   const contracts = {};
   for (const [currency, pattern] of patterns) {
