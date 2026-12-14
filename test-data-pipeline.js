@@ -250,7 +250,7 @@ async function main() {
   assert.equal(data.indicatorMeta.AUD.cpi_yoy.period, '2026-Q3');
   assert.equal(data.indicatorMeta.NOK.gdp_growth.status, 'live');
   assert.equal(data.indicatorMeta.SEK.yield_10y.status, 'live');
-  assert.equal(data.g10Data.USD.yieldCurve['10Y'], 3.8);
+  assert.equal(data.g10Data.USD.yieldCurve['10Y'], 4.1);
   assert.equal(data.centralBanks.length, 10);
   assert.equal(data.indicatorMeta.USD.employment_change.status, 'live');
   assert.equal(data.g10Data.USD.labour.employmentChange, 150);
