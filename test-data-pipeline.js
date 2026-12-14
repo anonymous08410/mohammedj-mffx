@@ -27,7 +27,7 @@ function csv(headers, rows) {
   return [headers].concat(rows).join('\n');
 }
 
-function makeEurostatJsonStat(datasetCode) {
+function makeEurostatJsonStat(datasetCode, geoCode) {
   const specs = {
     prc_hicp_minr: {
       ids:['freq','unit','coicop','geo','time'],
@@ -52,6 +52,7 @@ function makeEurostatJsonStat(datasetCode) {
   };
   const spec = specs[datasetCode];
   if (!spec) throw new Error('Unexpected Eurostat dataset in test: ' + datasetCode);
+  if (geoCode && spec.codes.geo) spec.codes.geo = [geoCode];
   const size = spec.ids.map(id => spec.codes[id].length);
   const dimension = {};
   for (const id of spec.ids) {
@@ -85,8 +86,10 @@ global.fetch = async function (url, options) {
     throw new Error('HTTP 429 from sdmx.oecd.org');
   }
   if (String(url).includes('ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/')) {
-    const datasetCode = new URL(String(url)).pathname.split('/').pop();
-    return response(JSON.stringify(makeEurostatJsonStat(datasetCode)));
+    const eurostatUrl = new URL(String(url));
+    const datasetCode = eurostatUrl.pathname.split('/').pop();
+    const geoCode = eurostatUrl.searchParams.get('geo');
+    return response(JSON.stringify(makeEurostatJsonStat(datasetCode, geoCode)));
   }
   if (String(url).includes('api.stlouisfed.org/fred/series/observations')) {
     const seriesId = new URL(String(url)).searchParams.get('series_id');
@@ -388,26 +391,38 @@ async function main() {
     fetchOecdCpi(), fetchOecdUnemployment(), fetchOecdGdp(), fetchOecdLongTermYields()
   ]);
   failOecdFeeds = false;
-  assert.equal(fallbackCpi.EUR.value, 2.4);
-  assert.equal(fallbackCpi.EUR.period, '2026-11');
-  assert.match(fallbackCpi.EUR.source, /Eurostat/);
+  for (const [currency, geo] of Object.entries({EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'})) {
+    assert.equal(fallbackCpi[currency].value, 2.4, currency + ' HICP value');
+    assert.equal(fallbackCpi[currency].period, '2026-11', currency + ' HICP period');
+    assert.equal(fallbackCpi[currency].referenceArea, geo, currency + ' HICP geography');
+    assert.match(fallbackCpi[currency].source, /Eurostat HICP/);
+  }
   assert.equal(fallbackCpi.status, 'partial');
   assert.equal(fallbackCpi.USD, undefined);
-  assert.equal(fallbackUnemployment.EUR.value, 6.3);
-  assert.equal(fallbackUnemployment.EUR.period, '2026-10');
-  assert.match(fallbackUnemployment.EUR.source, /Eurostat/);
+  for (const [currency, geo] of Object.entries({EUR:'EA21',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'})) {
+    assert.equal(fallbackUnemployment[currency].value, 6.3, currency + ' unemployment value');
+    assert.equal(fallbackUnemployment[currency].period, '2026-10', currency + ' unemployment period');
+    assert.equal(fallbackUnemployment[currency].referenceArea, geo, currency + ' unemployment geography');
+    assert.match(fallbackUnemployment[currency].source, /Eurostat monthly/);
+  }
   assert.equal(fallbackUnemployment.status, 'partial');
-  assert.equal(fallbackUnemployment.USD, undefined);
-  assert.equal(fallbackGdp.EUR.value, 1.3);
-  assert.equal(fallbackGdp.EUR.period, '2026-Q3');
-  assert.match(fallbackGdp.EUR.source, /Eurostat/);
+  assert.equal(fallbackUnemployment.CAD, undefined);
+  for (const [currency, geo] of Object.entries({EUR:'EA21',USD:'US',GBP:'UK',CAD:'CA',CHF:'CH',SEK:'SE'})) {
+    assert.equal(fallbackGdp[currency].value, 1.3, currency + ' GDP value');
+    assert.equal(fallbackGdp[currency].period, '2026-Q3', currency + ' GDP period');
+    assert.equal(fallbackGdp[currency].referenceArea, geo, currency + ' GDP geography');
+    assert.match(fallbackGdp[currency].source, /Eurostat quarterly/);
+  }
   assert.equal(fallbackGdp.status, 'partial');
-  assert.equal(fallbackGdp.USD, undefined);
-  assert.equal(fallbackYields.EUR.value, 2.9);
-  assert.equal(fallbackYields.EUR.period, '2026-10');
-  assert.match(fallbackYields.EUR.source, /Eurostat/);
+  assert.equal(fallbackGdp.JPY, undefined);
+  for (const [currency, geo] of Object.entries({EUR:'EA21',GBP:'UK',SEK:'SE'})) {
+    assert.equal(fallbackYields[currency].value, 2.9, currency + ' 10Y yield value');
+    assert.equal(fallbackYields[currency].period, '2026-10', currency + ' 10Y yield period');
+    assert.equal(fallbackYields[currency].referenceArea, geo, currency + ' 10Y yield geography');
+    assert.match(fallbackYields[currency].source, /Eurostat EMU convergence/);
+  }
   assert.equal(fallbackYields.status, 'partial');
-  assert.equal(fallbackYields.USD, undefined);
+  assert.equal(fallbackYields.CHF, undefined);
 
   // Advance the release-feed cache window because this test deliberately
   // simulates a fresh provider response within the same test process.
