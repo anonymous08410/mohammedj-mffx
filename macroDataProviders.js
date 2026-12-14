@@ -231,7 +231,10 @@ function parseEurostatJsonStat(dataset, selectedDimensions) {
           entries.length === 0) entry = [String(wanted), 0];
       if (!entry) {
         throw new Error('Eurostat response has no usable category for dimension ' + id +
-          (wanted !== undefined ? ' (requested ' + wanted + ')' : '') + '.');
+          (wanted !== undefined ? ' (requested ' + wanted + ')' : '') +
+          '; size=' + String(dataset.size[dimensionIndex]) +
+          '; categoryKeys=' + Object.keys(dataset.dimension[id] && dataset.dimension[id].category || {}).join(',') +
+          '; indexType=' + typeof (dataset.dimension[id] && dataset.dimension[id].category && dataset.dimension[id].category.index) + '.');
       }
       flatIndex = flatIndex * Number(dataset.size[dimensionIndex]) + Number(entry[1]);
     }
