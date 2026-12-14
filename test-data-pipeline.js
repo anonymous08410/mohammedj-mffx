@@ -85,6 +85,34 @@ global.fetch = async function (url, options) {
   if (failOecdFeeds && String(url).includes('sdmx.oecd.org')) {
     throw new Error('HTTP 429 from sdmx.oecd.org');
   }
+  if (String(url).includes('/14700/metadata')) {
+    return response(JSON.stringify({
+      id:['VareTjenesteGrp','ContentsCode','Tid'],
+      size:[1,1,13],
+      dimension:{
+        VareTjenesteGrp:{category:{index:{'00':0},label:{'00':'All-item index'}}},
+        ContentsCode:{category:{index:{KpiIndMnd:0},label:{KpiIndMnd:'Consumer Price Index'}}},
+        Tid:{category:{index:Object.fromEntries(Array.from({length:13},(_,i)=>{
+          const d=new Date(Date.UTC(2025,10+i,1));
+          return [d.getUTCFullYear()+'M'+String(d.getUTCMonth()+1).padStart(2,'0'),i];
+        }))}}
+      }
+    }));
+  }
+  if (String(url).includes('/14700/data')) {
+    return response(JSON.stringify({
+      id:['VareTjenesteGrp','ContentsCode','Tid'],size:[1,1,13],
+      dimension:{
+        VareTjenesteGrp:{category:{index:{'00':0}}},
+        ContentsCode:{category:{index:{KpiIndMnd:0}}},
+        Tid:{category:{index:Object.fromEntries(Array.from({length:13},(_,i)=>{
+          const d=new Date(Date.UTC(2025,10+i,1));
+          return [d.getUTCFullYear()+'M'+String(d.getUTCMonth()+1).padStart(2,'0'),i];
+        }))}}
+      },
+      value:Array.from({length:13},(_,i)=>i===12?103.2:100+i*0.25)
+    }));
+  }
   if (String(url).includes('ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/')) {
     const eurostatUrl = new URL(String(url));
     const datasetCode = eurostatUrl.pathname.split('/').pop();
@@ -403,7 +431,7 @@ async function main() {
     assert.equal(fallbackCpi[currency].referenceArea, geo, currency + ' HICP geography');
     assert.match(fallbackCpi[currency].source, /Eurostat HICP/);
   }
-  assert.equal(fallbackCpi.status, 'partial');
+  assert.equal(fallbackCpi.NOK.source, 'Statistics Norway (SSB), Consumer Price Index, all items');\n  assert.equal(fallbackCpi.NOK.period, '2026-11');\n  assert.ok(Math.abs(fallbackCpi.NOK.value - 3.2) < 1e-9, 'Norway national CPI should be calculated from the index levels');\n  assert.equal(fallbackCpi.status, 'partial');
   assert.equal(fallbackCpi.USD, undefined);
   for (const [currency, geo] of Object.entries({EUR:'EA21',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'})) {
     assert.equal(fallbackUnemployment[currency].value, 6.3, currency + ' unemployment value');
