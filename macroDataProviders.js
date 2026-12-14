@@ -24,6 +24,96 @@ const G10 = {
   NOK: { name: 'Norway', flag: '🇳🇴', bis: ['NO'], oecd: ['NOR'], cpiFreq: 'M' }
 };
 
+// Current comparison benchmarks verified against each central bank's latest
+// published monetary-policy decision as of 14 December 2026. BIS remains the
+// historical series; the values below are the official current decision levels.
+const OFFICIAL_POLICY_RATE_BENCHMARKS = {
+  USD: {
+    value: 4.125, rateLower: 4.00, rateUpper: 4.25,
+    benchmark: 'Federal funds target-range midpoint',
+    decisionDate: '2026-12-09', effectiveDate: '2026-12-10', nextDecisionDate: '2027-01-27',
+    source: 'Federal Reserve FOMC target range',
+    sourceUrl: 'https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm',
+    note: 'FOMC target range is 4.00%–4.25%. The 4.125% midpoint is used only for cross-country rate differentials.'
+  },
+  EUR: {
+    value: 2.50, benchmark: 'ECB deposit facility rate',
+    decisionDate: '2026-10-29', nextDecisionDate: '2026-12-17',
+    source: 'European Central Bank deposit facility rate',
+    sourceUrl: 'https://www.ecb.europa.eu/press/pr/date/2026/html/ecb.mp261029~9a493adf17.en.html',
+    note: 'The ECB deposit facility rate is used as the euro-area policy benchmark; it is distinct from the main refinancing and marginal lending rates.'
+  },
+  GBP: {
+    value: 4.00, benchmark: 'Bank of England Bank Rate',
+    decisionDate: '2026-11-04', nextDecisionDate: '2026-12-17',
+    source: 'Bank of England Bank Rate',
+    sourceUrl: 'https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/2026/november-2026/',
+    note: 'Bank Rate following the Monetary Policy Committee decision on 4 November 2026.'
+  },
+  JPY: {
+    value: 1.25, benchmark: 'BoJ uncollateralized overnight call-rate guideline',
+    decisionDate: '2026-09-18', effectiveDate: '2026-09-24', nextDecisionDate: '2026-12-18',
+    source: 'Bank of Japan operating target',
+    sourceUrl: 'https://www.boj.or.jp/en/',
+    note: 'The Bank of Japan guides the uncollateralized overnight call rate to around 1.25%.'
+  },
+  CAD: {
+    value: 2.75, benchmark: 'Bank of Canada overnight rate target',
+    decisionDate: '2026-12-09', nextDecisionDate: '2027-01-27',
+    source: 'Bank of Canada target for the overnight rate',
+    sourceUrl: 'https://www.bankofcanada.ca/2026/12/fad-press-release-2026-12-09/',
+    note: 'The target for the overnight rate was raised to 2.75% on 9 December 2026.'
+  },
+  AUD: {
+    value: 4.85, benchmark: 'RBA cash rate target',
+    decisionDate: '2026-12-08', effectiveDate: '2026-12-09', nextDecisionDate: '2027-02-09',
+    source: 'Reserve Bank of Australia cash rate target',
+    sourceUrl: 'https://www.rba.gov.au/media-releases/2026/mr-26-33.html',
+    note: 'Cash rate target unchanged at 4.85%, effective 9 December 2026.'
+  },
+  NZD: {
+    value: 3.00, benchmark: 'RBNZ Official Cash Rate',
+    decisionDate: '2026-12-09', effectiveDate: '2026-12-09', nextDecisionDate: '2027-02-10',
+    source: 'Reserve Bank of New Zealand Official Cash Rate',
+    sourceUrl: 'https://www.rbnz.govt.nz/monetary-policy/monetary-policy-statement/monetary-policy-statements/2026/dec-12-09/monetary-policy-statement-december-2026',
+    note: 'The Monetary Policy Committee increased the OCR to 3.0% on 9 December 2026.'
+  },
+  CHF: {
+    value: 0.00, benchmark: 'SNB policy rate',
+    decisionDate: '2026-12-10', effectiveDate: '2026-12-10', nextDecisionDate: '2027-03-18',
+    source: 'Swiss National Bank policy rate',
+    sourceUrl: 'https://www.snb.ch/en/publications/communication/press-releases-restricted/pre_20261210',
+    note: 'The SNB left its policy rate unchanged at 0% on 10 December 2026.'
+  },
+  SEK: {
+    value: 2.00, benchmark: 'Riksbank policy rate',
+    decisionDate: '2026-11-04', effectiveDate: '2026-11-11', nextDecisionDate: '2026-12-16',
+    source: 'Sveriges Riksbank policy rate',
+    sourceUrl: 'https://www.riksbank.se/en-gb/monetary-policy/what-is-monetary-policy/what-is-the-policy-rate-forecast/',
+    note: 'The policy rate is 2.00%, applicable from 11 November 2026.'
+  },
+  NOK: {
+    value: 4.50, benchmark: 'Norges Bank policy rate',
+    decisionDate: '2026-11-04', effectiveDate: '2026-11-06', nextDecisionDate: '2026-12-17',
+    source: 'Norges Bank policy rate',
+    sourceUrl: 'https://www.norges-bank.no/en/topics/monetary-policy/Monetary-policy-meetings/2026/november-2026/',
+    note: 'The policy rate was kept at 4.50%, effective from 6 November 2026.'
+  }
+};
+
+function getPolicyRateStatus(benchmark, asOfDate) {
+  const asOf = String(asOfDate || new Date().toISOString().slice(0, 10));
+  if (benchmark && benchmark.nextDecisionDate && asOf >= benchmark.nextDecisionDate) return 'stale';
+  const decision = benchmark && benchmark.decisionDate;
+  if (decision) {
+    const decisionMs = Date.parse(decision + 'T00:00:00Z');
+    const asOfMs = Date.parse(asOf + 'T00:00:00Z');
+    if (Number.isFinite(decisionMs) && Number.isFinite(asOfMs) &&
+        (asOfMs - decisionMs) / 86400000 > 120) return 'stale';
+  }
+  return 'live';
+}
+
 function parseCsv(text) {
   const rows = [];
   let row = [];
@@ -196,9 +286,8 @@ async function fetchBISPolicyRates() {
       console.error('[BIS] ' + query.frequency + ' query failed:', error.message);
     }
   }
-  if (!rows.length) {
-    throw new Error('BIS returned no G10 policy-rate observations. ' + failures.join('; '));
-  }
+  // A temporary BIS outage must not hide the separately verified official
+  // current policy decisions below. Historical rows may be absent on that run.
   const result = {};
   for (const [ccy, config] of Object.entries(G10)) {
     let matches = rows.filter(r => config.bis.includes(r.REF_AREA) && r.OBS_VALUE !== '' && r.OBS_VALUE !== '.' && Number.isFinite(Number(r.OBS_VALUE)));
@@ -231,6 +320,27 @@ async function fetchBISPolicyRates() {
       sourceUrl: 'https://data.bis.org/topics/CBPOL',
       note: 'BIS-selected main policy rate. For target corridors, BIS publishes its selected representative rate, normally the midpoint.'
     };
+  }
+  for (const [ccy, benchmark] of Object.entries(OFFICIAL_POLICY_RATE_BENCHMARKS)) {
+    const historical = result[ccy] && Array.isArray(result[ccy].history) ? result[ccy].history : [];
+    const period = benchmark.effectiveDate || benchmark.decisionDate;
+    const periodTime = parsePeriodDate(period)?.getTime() || 0;
+    const priorHistory = historical.filter(point => {
+      const pointTime = parsePeriodDate(point.period)?.getTime() || 0;
+      return pointTime > 0 && pointTime < periodTime;
+    });
+    priorHistory.push({ period, value: benchmark.value });
+    priorHistory.sort((a, b) =>
+      (parsePeriodDate(a.period)?.getTime() || 0) - (parsePeriodDate(b.period)?.getTime() || 0));
+    result[ccy] = Object.assign({}, result[ccy] || {}, benchmark, {
+      value: benchmark.value,
+      period,
+      frequency: 'Central-bank policy decision',
+      history: priorHistory,
+      historySource: 'BIS selected central-bank policy-rate historical series',
+      status: getPolicyRateStatus(benchmark),
+      note: benchmark.note
+    });
   }
   if (failures.length) {
     result._feedWarnings = failures;
@@ -393,6 +503,6 @@ async function fetchOecdLongTermYields() {
 
 module.exports = {
   G10, ensureCurrency, setMeta,
-  fetchBISPolicyRates, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
+  fetchBISPolicyRates, getPolicyRateStatus, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
   fetchOecdLongTermYields
 };
