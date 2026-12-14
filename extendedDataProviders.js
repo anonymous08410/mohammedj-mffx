@@ -510,7 +510,9 @@ async function fetchCftcCot(data) {
   ).join(' OR ');
   function cotUrl(dataset) {
     const url = new URL('https://publicreporting.cftc.gov/resource/' + dataset + '.json');
-    url.searchParams.set('$limit','10000');
+    // Ten currency contracts × 52 weekly observations need roughly 520 rows.
+    // Keep headroom, but avoid pulling a 10,000-row payload into the small Render instance.
+    url.searchParams.set('$limit','1500');
     url.searchParams.set('$order','report_date_as_yyyy_mm_dd DESC');
     url.searchParams.set('$where',soqlWhere);
     return url.toString();
