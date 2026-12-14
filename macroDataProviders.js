@@ -643,7 +643,7 @@ async function fetchOecdCpi() {
 
   const geoWarnings = await applyEurostatFallbacks(output, 'prc_hicp_minr',
     {freq:'M',unit:'RCH_A',coicop18:'TOTAL'},
-    {EUR:'EA20',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
+    {EUR:'EA20'}, {
       maxAgeDays:120, frequency:'Monthly',
       source:'Eurostat HICP annual rate of change',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/prc_hicp_minr/default/table?lang=en',
