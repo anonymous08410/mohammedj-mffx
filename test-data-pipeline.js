@@ -36,7 +36,7 @@ function makeEurostatJsonStat(datasetCode, geoCode) {
     },
     une_rt_m: {
       ids:['freq','age','s_adj','unit','sex','geo','time'],
-      codes:{freq:['M'],age:['Y15-74'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA21'],time:['2026M09','2026M10']},
+      codes:{freq:['M'],age:['TOTAL'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA21'],time:['2026M09','2026M10']},
       values:[6.4,6.3]
     },
     namq_10_gdp: {
@@ -88,6 +88,10 @@ global.fetch = async function (url, options) {
   if (String(url).includes('ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/')) {
     const eurostatUrl = new URL(String(url));
     const datasetCode = eurostatUrl.pathname.split('/').pop();
+    if (datasetCode === 'une_rt_m') {
+      assert.equal(eurostatUrl.searchParams.get('age'), 'TOTAL',
+        'Eurostat unemployment request must use the total age-class category represented by the fixture.');
+    }
     const geoCode = eurostatUrl.searchParams.get('geo');
     return response(JSON.stringify(makeEurostatJsonStat(datasetCode, geoCode)));
   }
