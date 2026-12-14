@@ -121,13 +121,37 @@ async function fetchBlsLabour(data) {
     calculations: false,
     annualaverage: false
   };
-  const blsVersion = process.env.BLS_API_KEY ? 'v2' : 'v1';
-  if (process.env.BLS_API_KEY) payload.registrationkey = process.env.BLS_API_KEY;
-  const response = await getJson('https://api.bls.gov/publicAPI/' + blsVersion + '/timeseries/data/', {
+  const hasRegisteredKey = Boolean(process.env.BLS_API_KEY);
+  if (hasRegisteredKey) payload.registrationkey = process.env.BLS_API_KEY;
+  const publicPayload = Object.assign({}, payload);
+  delete publicPayload.registrationkey;
+  let blsVersion = hasRegisteredKey ? 'v2' : 'v1';
+  const requestBls = version => getJson('https://api.bls.gov/publicAPI/' + version + '/timeseries/data/', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(version === 'v2' ? payload : publicPayload)
   });
+  let response;
+  try {
+    response = await requestBls(blsVersion);
+  } catch (error) {
+    // A registered key can hit its daily quota or a temporary v2 throttle.
+    // Fall back once to the public v1 endpoint, which supports this 10-series
+    // request and a five-year range within its published limits.
+    if (!hasRegisteredKey || !/HTTP (?:429|403)/i.test(String(error.message || error))) throw error;
+    console.warn('[BLS] Registered v2 request was throttled; retrying once through public v1.');
+    blsVersion = 'v1';
+    response = await requestBls('v1');
+  }
+  if (response.status !== 'REQUEST_SUCCEEDED') {
+    const message = (response.message || ['BLS request failed']).join('; ');
+    if (blsVersion === 'v2' && hasRegisteredKey &&
+        /daily threshold|daily limit|quota|limit.*reached/i.test(message)) {
+      console.warn('[BLS] Registered v2 daily quota reached; retrying once through public v1.');
+      blsVersion = 'v1';
+      response = await requestBls('v1');
+    }
+  }
   if (response.status !== 'REQUEST_SUCCEEDED') {
     throw new Error((response.message || ['BLS request failed']).join('; '));
   }
@@ -165,7 +189,7 @@ async function fetchBlsLabour(data) {
     })).filter(row => row.period && Number.isFinite(row.value));
     const meta = writeMeta(data, 'USD', definition[0], {
       value, period, frequency: 'Monthly',
-      source: 'U.S. Bureau of Labor Statistics (BLS) Public Data API',
+      source: 'U.S. Bureau of Labor Statistics Public Data API (' + blsVersion + ')',
       sourceUrl: 'https://www.bls.gov/developers/',
       definition: definition[1] + '; seasonally adjusted BLS series.',
       unit: definition[2], history
@@ -238,7 +262,7 @@ async function fetchBlsLabour(data) {
   country.labour.source = 'BLS';
   country.labour.period = latestPeriod;
   return { countriesUpdated: updated ? 1 : 0, seriesUpdated: updated, period: latestPeriod || null,
-    source: 'U.S. Bureau of Labor Statistics (BLS) Public Data API' };
+    source: 'U.S. Bureau of Labor Statistics Public Data API (' + blsVersion + ')', apiVersion: blsVersion };
 }
 
 async function fetchOecdParticipation(data) {
@@ -721,13 +745,17 @@ async function refreshExtendedData(data) {
   const failures = [];
   const now = Date.now();
   const intervals = {
-    'BLS US labour': 12 * 60 * 60 * 1000,
-    'OECD labour participation': 6 * 60 * 60 * 1000,
-    'OECD employment rate': 6 * 60 * 60 * 1000,
+    // Labour series are released monthly/quarterly, not continuously.
+    // Daily polling avoids repeatedly consuming scarce public API allocations.
+    'BLS US labour': 24 * 60 * 60 * 1000,
+    'OECD labour participation': 24 * 60 * 60 * 1000,
+    'OECD employment rate': 24 * 60 * 60 * 1000,
     'FRED US macro and Treasury': 60 * 60 * 1000,
     'CFTC COT positioning': 6 * 60 * 60 * 1000,
-    'Twelve Data market quotes': 15 * 60 * 1000,
-    'FMP economic calendar': 60 * 60 * 1000,
+    // 14 symbols × 48 checks/day = 672 quote requests/day at a 30-minute cadence.
+    'Twelve Data market quotes': 30 * 60 * 1000,
+    // HTTP 402 indicates the selected account plan does not currently expose this endpoint.
+    'FMP economic calendar': 24 * 60 * 60 * 1000,
     'Finnhub forex news': 15 * 60 * 1000
   };
   data.extendedFeedLastAttempt = data.extendedFeedLastAttempt || {};
