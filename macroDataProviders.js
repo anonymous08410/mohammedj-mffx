@@ -256,6 +256,27 @@ function setMeta(data, ccy, key, fields) {
   }
 }
 
+// Apply source-checked policy decisions synchronously at process startup.
+ // This prevents seeded demo values being exposed while the slower BIS/history
+ // refresh is still running. The next central-bank decision date controls staleness.
+function applyOfficialPolicyRateBenchmarks(data) {
+  const applied = {};
+  for (const [ccy, benchmark] of Object.entries(OFFICIAL_POLICY_RATE_BENCHMARKS)) {
+    const period = benchmark.effectiveDate || benchmark.decisionDate;
+    const reading = Object.assign({}, benchmark, {
+      period,
+      frequency: 'Central-bank policy decision',
+      status: getPolicyRateStatus(benchmark),
+      sourceCheckedAt: '2026-12-14',
+      history: [{ period, value: benchmark.value }]
+    });
+    ensureCurrency(data, ccy).rate = benchmark.value;
+    setMeta(data, ccy, 'policy_rate', reading);
+    applied[ccy] = reading;
+  }
+  return applied;
+}
+
 function csvUrl(base, key, startPeriod) {
   return base + key + '?startPeriod=' + encodeURIComponent(startPeriod) +
     '&dimensionAtObservation=AllDimensions&format=csvfile';
@@ -503,6 +524,6 @@ async function fetchOecdLongTermYields() {
 
 module.exports = {
   G10, ensureCurrency, setMeta,
-  fetchBISPolicyRates, getPolicyRateStatus, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
+  fetchBISPolicyRates, getPolicyRateStatus, applyOfficialPolicyRateBenchmarks, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
   fetchOecdLongTermYields
 };
