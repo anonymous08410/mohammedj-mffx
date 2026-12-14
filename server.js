@@ -1011,9 +1011,16 @@ const server = http.createServer(async (req, res) => {
       c2: data.g10Data[c2]
     }));
   } else if (req.url === '/api/health') {
+    const memory = process.memoryUsage();
     res.writeHead(200);
     res.end(JSON.stringify({
       status: 'ok',
+      memory: {
+        rssMB: Math.round(memory.rss / 1024 / 1024),
+        heapUsedMB: Math.round(memory.heapUsed / 1024 / 1024),
+        heapTotalMB: Math.round(memory.heapTotal / 1024 / 1024),
+        externalMB: Math.round(memory.external / 1024 / 1024)
+      },
       lastLiveUpdate: data.lastLiveUpdate || null,
       liveDataHealth: data.liveDataHealth || null,
       extendedDataHealth: data.extendedDataHealth || null,
