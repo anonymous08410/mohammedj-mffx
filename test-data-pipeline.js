@@ -222,8 +222,21 @@ function makeData() {
 }
 
 async function main() {
-  const { refreshLiveData } = require('./dataFetcher');
+  const { refreshLiveData, ensureIntegrityModel } = require('./dataFetcher');
   const { fetchBlsLabour } = require('./extendedDataProviders');
+
+  // Startup must replace the seeded USD value with the dated official range
+  // before any asynchronous provider refresh has completed.
+  const bootstrapData = makeData();
+  bootstrapData.g10Data.USD.rate = 3.75;
+  ensureIntegrityModel(bootstrapData);
+  assert.equal(bootstrapData.g10Data.USD.rate, 4.125);
+  assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.status, 'live');
+  assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.rateLower, 4.00);
+  assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.rateUpper, 4.25);
+  assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.period, '2026-12-10');
+  assert.equal(bootstrapData.indicatorMeta.USD.policy_rate.sourceCheckedAt, '2026-12-14');
+  assert.equal(bootstrapData.centralBanks.length, 10);
 
   // Test direct BLS v2 quota fallback independently from the FRED-backed
   // production path used when FRED_API_KEY is configured.
