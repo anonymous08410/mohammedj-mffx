@@ -200,27 +200,39 @@ function normalizeEurostatPeriod(period) {
   return value;
 }
 
-function parseEurostatJsonStat(dataset) {
+function parseEurostatJsonStat(dataset, selectedDimensions) {
   if (!dataset || !Array.isArray(dataset.id) || !Array.isArray(dataset.size) ||
       !dataset.dimension || dataset.value === undefined) {
-    throw new Error('Eurostat returned an unsupported JSON-stat dataset structure.');
+    const detail = dataset && (dataset.message || dataset.error || dataset.label);
+    throw new Error('Eurostat returned an unsupported JSON-stat dataset structure' +
+      (detail ? ': ' + String(detail).slice(0, 180) : '.'));
   }
   const timePosition = dataset.id.indexOf('time');
   if (timePosition < 0) throw new Error('Eurostat response has no time dimension.');
+  const selected = selectedDimensions || {};
   const dimensions = dataset.id.map(id => eurostatCategoryEntries(dataset.dimension[id]));
   const timeEntries = dimensions[timePosition];
   if (!timeEntries.length) throw new Error('Eurostat response has no time observations.');
   const records = [];
-  for (const [timeCode, timeIndex] of timeEntries) {
+  for (const [timeCode] of timeEntries) {
     let flatIndex = 0;
     for (let dimensionIndex = 0; dimensionIndex < dataset.id.length; dimensionIndex++) {
       const id = dataset.id[dimensionIndex];
       const entries = dimensions[dimensionIndex];
-      const selected = id === 'time' ? timeCode : null;
-      const entry = selected
-        ? entries.find(item => item[0] === selected)
+      const wanted = id === 'time' ? timeCode : selected[id];
+      let entry = wanted !== undefined
+        ? entries.find(item => String(item[0]) === String(wanted))
         : (entries.length ? entries[0] : null);
-      if (!entry) throw new Error('Eurostat response is missing a category for dimension ' + id + '.');
+      // Eurostat can omit category metadata for a dimension constrained to a
+      // single code. JSON-stat still retains that dimension with size 1, so its
+      // only possible coordinate is zero. Never apply this to an unconstrained
+      // or multi-valued dimension: that would risk assigning the wrong series.
+      if (!entry && wanted !== undefined && Number(dataset.size[dimensionIndex]) === 1 &&
+          entries.length === 0) entry = [String(wanted), 0];
+      if (!entry) {
+        throw new Error('Eurostat response has no usable category for dimension ' + id +
+          (wanted !== undefined ? ' (requested ' + wanted + ')' : '') + '.');
+      }
       flatIndex = flatIndex * Number(dataset.size[dimensionIndex]) + Number(entry[1]);
     }
     const raw = Array.isArray(dataset.value)
@@ -239,7 +251,7 @@ async function fetchEurostatSeries(datasetCode, dimensions) {
   url.searchParams.set('format', 'JSON');
   url.searchParams.set('lang', 'en');
   for (const [key, value] of Object.entries(dimensions)) url.searchParams.set(key, value);
-  return parseEurostatJsonStat(await fetchJson(url.toString()));
+  return parseEurostatJsonStat(await fetchJson(url.toString()), dimensions);
 }
 
 function eurostatReading(records, options) {
