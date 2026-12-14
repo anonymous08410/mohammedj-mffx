@@ -73,8 +73,15 @@
     if (!meta) return '<small class="ma-muted">No verified source attached.</small>';
     const link = meta.sourceUrl && /^https?:\/\//i.test(meta.sourceUrl)
       ? '<a class="ma-link" href="' + esc(meta.sourceUrl) + '" target="_blank" rel="noopener noreferrer">Source</a>' : '';
+    const timing = [];
+    if (meta.decisionDate) timing.push('decision ' + meta.decisionDate);
+    if (meta.effectiveDate) timing.push('effective ' + meta.effectiveDate);
+    if (meta.nextDecisionDate) timing.push('next review ' + meta.nextDecisionDate);
+    if (meta.benchmark) timing.push(meta.benchmark);
     return '<small class="ma-muted">' + esc(meta.period || 'Period unavailable') + ' · ' +
-      esc(meta.source || meta.reason || 'Source unavailable') + (link ? ' · ' + link : '') + '</small>';
+      esc(meta.source || meta.reason || 'Source unavailable') +
+      (timing.length ? ' · ' + esc(timing.join(' · ')) : '') +
+      (link ? ' · ' + link : '') + '</small>';
   }
   function metricButton(code, key, label, path, unit) {
     const value = liveValue(code, key, path);
@@ -91,6 +98,26 @@
     return value === null ? '<span class="ma-muted">—</span>' :
       '<button class="ma-table-metric" onclick="openMacroIndicator(\'' + esc(code) + '\',\'' + esc(key) + '\')">' +
       esc(fmt(value) + (unit || '')) + '</button>';
+  }
+
+  function policyRateCell(code) {
+    const meta = metaFor(code, 'policy_rate');
+    const country = data().g10Data && data().g10Data[code];
+    const value = country && country.rate;
+    if (!meta || typeof value !== 'number' || !Number.isFinite(value) ||
+        !['live','stale'].includes(String(meta.status || '').toLowerCase())) {
+      return '<span class="ma-muted">—</span>';
+    }
+    const hasRange = Number.isFinite(Number(meta.rateLower)) &&
+      Number.isFinite(Number(meta.rateUpper)) && Number(meta.rateUpper) > Number(meta.rateLower);
+    const headline = hasRange
+      ? fmt(Number(meta.rateLower),2) + '–' + fmt(Number(meta.rateUpper),2) + '%'
+      : fmt(value,2) + '%';
+    const detail = String(meta.status).toLowerCase() === 'stale'
+      ? 'Last confirmed · scheduled decision due'
+      : (hasRange ? 'midpoint ' + fmt(value,3) + '% used in differentials' : (meta.benchmark || ''));
+    return '<div class="ma-policy-rate"><strong>' + esc(headline) + '</strong>' +
+      (detail ? '<small class="ma-muted">' + esc(detail) + '</small>' : '') + '</div>';
   }
   function countrySelect() {
     return '<select class="ma-select" id="maCountrySelect" aria-label="Select country">' +
@@ -242,7 +269,7 @@
       const meta = metaFor(code,'policy_rate');
       html += '<tr><td><strong>' + code + '</strong><small>' + esc(NAMES[code]) + '</small></td>' +
         '<td>' + esc(policyBanks[code]) + '</td>' +
-        '<td>' + metricCell(code,'policy_rate','rate','%') + '</td>' +
+        '<td>' + policyRateCell(code) + '</td>' +
         '<td>' + statusTag(meta && meta.status) + sourceBlock(meta) + '</td></tr>';
     });
     html += '</tbody></table></div>';
@@ -436,7 +463,7 @@
     CODES.forEach(code => {
       const meta = metaFor(code,'policy_rate');
       html += '<tr><td><strong>' + code + '</strong></td><td>' + esc(banks[code]) + '</td>' +
-        '<td>' + metricCell(code,'policy_rate','rate','%') + '</td><td>' + statusTag(meta && meta.status) + sourceBlock(meta) + '</td></tr>';
+        '<td>' + policyRateCell(code) + '</td><td>' + statusTag(meta && meta.status) + sourceBlock(meta) + '</td></tr>';
     });
     html += '</tbody></table></div>';
     html += panelTitle('Government yields · selected economy', 'Choose one economy at a time. Yields retain their native provider frequency; unavailable 2Y observations are not filled with estimates.');
@@ -446,7 +473,7 @@
     html += '<div class="ma-grid">' +
       '<div class="ma-card"><h3>'+selectedCurrency+' · 2Y government yield</h3>'+metricButton(selectedCurrency,'yield_2y','2Y nominal yield','yieldCurve.2Y','%')+'</div>' +
       '<div class="ma-card"><h3>'+selectedCurrency+' · 10Y government yield</h3>'+metricButton(selectedCurrency,'yield_10y','10Y nominal yield','yieldCurve.10Y','%')+'</div></div>';
-    html += panelTitle('G10 policy-rate differentials', 'A positive value means the base currency’s current policy rate is higher. This is not a market-implied forward rate.');
+    html += panelTitle('G10 policy-rate differentials', 'A positive value means the base benchmark is higher. The Fed target range uses its 4.125% midpoint; differentials are unavailable after a scheduled decision date until that rate is re-verified.');
     html += '<div class="ma-table-wrap"><table class="ma-table"><thead><tr><th>Pair</th><th>Base policy rate</th><th>Quote policy rate</th><th>Difference</th></tr></thead><tbody>';
     [['EUR/USD','EUR','USD'],['GBP/USD','GBP','USD'],['USD/JPY','USD','JPY'],['USD/CHF','USD','CHF'],['AUD/USD','AUD','USD'],['NZD/USD','NZD','USD'],['USD/CAD','USD','CAD'],['EUR/JPY','EUR','JPY'],['GBP/JPY','GBP','JPY'],['AUD/JPY','AUD','JPY']].forEach(pair => {
       const a = liveValue(pair[1],'policy_rate','rate');
