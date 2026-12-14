@@ -233,7 +233,7 @@ function setMeta(data, ccy, key, fields) {
   const historyRows = Array.isArray(values.history) ? values.history : [];
   delete values.history;
   const retrievedAt = new Date().toISOString();
-  const meta = data.indicatorMeta[ccy][key] = Object.assign({}, values, { retrievedAt, status: 'live' });
+  const meta = data.indicatorMeta[ccy][key] = Object.assign({}, values, { retrievedAt, status: values.status || 'live' });
   data.liveFields = data.liveFields || {};
   data.liveFields[ccy + '.' + key] = retrievedAt;
 
@@ -246,7 +246,7 @@ function setMeta(data, ccy, key, fields) {
     const history = data.indicatorHistory[ccy][key] || [];
     points.forEach(function (row) {
       if (!row || !row.period || !Number.isFinite(Number(row.value))) return;
-      const point = { period: String(row.period), value: Number(row.value), source: meta.source, retrievedAt };
+      const point = { period: String(row.period), value: Number(row.value), source: meta.historySource || meta.source, retrievedAt };
       const index = history.findIndex(item => item.period === point.period);
       if (index >= 0) history[index] = point;
       else history.push(point);
