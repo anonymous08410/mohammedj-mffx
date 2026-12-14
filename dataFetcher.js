@@ -276,10 +276,31 @@ async function refreshLiveData(data) {
 
 function startLiveDataRefresh(data, intervalMinutes) {
   ensureIntegrityModel(data);
-  refreshLiveData(data).catch(error => console.error('[dataFetcher] Initial refresh failed:', error.message));
-  setInterval(() => {
-    refreshLiveData(data).catch(error => console.error('[dataFetcher] Scheduled refresh failed:', error.message));
-  }, (intervalMinutes || 15) * 60 * 1000);
+  let refreshRunning = false;
+  async function runRefresh(label) {
+    if (refreshRunning) {
+      console.warn('[dataFetcher] ' + label + ' refresh skipped; previous refresh is still running.');
+      return;
+    }
+    refreshRunning = true;
+    const memory = process.memoryUsage();
+    console.log('[dataFetcher] ' + label + ' refresh start; heap=' +
+      Math.round(memory.heapUsed / 1024 / 1024) + 'MB, rss=' +
+      Math.round(memory.rss / 1024 / 1024) + 'MB.');
+    try {
+      await refreshLiveData(data);
+    } catch (error) {
+      console.error('[dataFetcher] ' + label + ' refresh failed:', error.message);
+    } finally {
+      refreshRunning = false;
+      const after = process.memoryUsage();
+      console.log('[dataFetcher] ' + label + ' refresh end; heap=' +
+        Math.round(after.heapUsed / 1024 / 1024) + 'MB, rss=' +
+        Math.round(after.rss / 1024 / 1024) + 'MB.');
+    }
+  }
+  runRefresh('Initial');
+  setInterval(() => runRefresh('Scheduled'), (intervalMinutes || 15) * 60 * 1000);
 }
 
 module.exports = { startLiveDataRefresh, refreshLiveData, ensureIntegrityModel };
