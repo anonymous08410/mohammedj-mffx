@@ -54,7 +54,7 @@ const OFFICIAL_POLICY_RATE_BENCHMARKS = {
     value: 1.25, benchmark: 'BoJ uncollateralized overnight call-rate guideline',
     decisionDate: '2026-09-18', effectiveDate: '2026-09-24', nextDecisionDate: '2026-12-18',
     source: 'Bank of Japan operating target',
-    sourceUrl: 'https://www.boj.or.jp/en/',
+    sourceUrl: 'https://www.boj.or.jp/en/mopo/mpmsche_minu/minu_2026/g260918.pdf',
     note: 'The Bank of Japan guides the uncollateralized overnight call rate to around 1.25%.'
   },
   CAD: {
@@ -259,15 +259,16 @@ function setMeta(data, ccy, key, fields) {
 // Apply source-checked policy decisions synchronously at process startup.
  // This prevents seeded demo values being exposed while the slower BIS/history
  // refresh is still running. The next central-bank decision date controls staleness.
-function applyOfficialPolicyRateBenchmarks(data) {
+function applyOfficialPolicyRateBenchmarks(data, asOfDate) {
   const applied = {};
+  const checkedDate = asOfDate || new Date().toISOString().slice(0, 10);
   for (const [ccy, benchmark] of Object.entries(OFFICIAL_POLICY_RATE_BENCHMARKS)) {
     const period = benchmark.effectiveDate || benchmark.decisionDate;
     const reading = Object.assign({}, benchmark, {
       period,
       frequency: 'Central-bank policy decision',
-      status: getPolicyRateStatus(benchmark),
-      sourceCheckedAt: '2026-12-14',
+      status: getPolicyRateStatus(benchmark, checkedDate),
+      sourceCheckedAt: checkedDate,
       history: [{ period, value: benchmark.value }]
     });
     ensureCurrency(data, ccy).rate = benchmark.value;
