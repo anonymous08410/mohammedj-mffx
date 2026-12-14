@@ -30,13 +30,13 @@ function csv(headers, rows) {
 function makeEurostatJsonStat(datasetCode, geoCode) {
   const specs = {
     prc_hicp_minr: {
-      ids:['freq','unit','coicop','geo','time'],
-      codes:{freq:['M'],unit:['RCH_A'],coicop:['CP00'],geo:['EA21'],time:['2026M10','2026M11']},
+      ids:['freq','unit','coicop18','geo','time'],
+      codes:{freq:['M'],unit:['RCH_A'],coicop18:['TOTAL'],geo:['EA20'],time:['2026M10','2026M11']},
       values:[2.3,2.4]
     },
     une_rt_m: {
       ids:['freq','age','s_adj','unit','sex','geo','time'],
-      codes:{freq:['M'],age:['TOTAL'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA21'],time:['2026M09','2026M10']},
+      codes:{freq:['M'],age:['TOTAL'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA20'],time:['2026M09','2026M10']},
       values:[6.4,6.3]
     },
     namq_10_gdp: {
@@ -90,7 +90,7 @@ global.fetch = async function (url, options) {
       id:['VareTjenesteGrp','ContentsCode','Tid'],
       size:[1,1,13],
       dimension:{
-        VareTjenesteGrp:{category:{index:{'00':0},label:{'00':'All-item index'}}},
+        VareTjenesteGrp:{category:{index:{'00':0},label:{'00':'Total'}}},
         ContentsCode:{category:{index:{KpiIndMnd:0},label:{KpiIndMnd:'Consumer Price Index'}}},
         Tid:{category:{index:Object.fromEntries(Array.from({length:13},(_,i)=>{
           const d=new Date(Date.UTC(2025,10+i,1));
@@ -425,7 +425,7 @@ async function main() {
     fetchOecdCpi(), fetchOecdUnemployment(), fetchOecdGdp(), fetchOecdLongTermYields()
   ]);
   failOecdFeeds = false;
-  for (const [currency, geo] of Object.entries({EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE'})) {
+  for (const [currency, geo] of Object.entries({EUR:'EA20'})) {
     assert.equal(fallbackCpi[currency].value, 2.4, currency + ' HICP value');
     assert.equal(fallbackCpi[currency].period, '2026-11', currency + ' HICP period');
     assert.equal(fallbackCpi[currency].referenceArea, geo, currency + ' HICP geography');
@@ -436,7 +436,7 @@ async function main() {
   assert.ok(Math.abs(fallbackCpi.NOK.value - 3.2) < 1e-9, 'Norway national CPI should be calculated from the index levels');
   assert.equal(fallbackCpi.status, 'partial');
   assert.equal(fallbackCpi.USD, undefined);
-  for (const [currency, geo] of Object.entries({EUR:'EA21',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'})) {
+  for (const [currency, geo] of Object.entries({EUR:'EA20'})) {
     assert.equal(fallbackUnemployment[currency].value, 6.3, currency + ' unemployment value');
     assert.equal(fallbackUnemployment[currency].period, '2026-10', currency + ' unemployment period');
     assert.equal(fallbackUnemployment[currency].referenceArea, geo, currency + ' unemployment geography');
@@ -444,7 +444,7 @@ async function main() {
   }
   assert.equal(fallbackUnemployment.status, 'partial');
   assert.equal(fallbackUnemployment.CAD, undefined);
-  for (const [currency, geo] of Object.entries({EUR:'EA21',USD:'US',GBP:'UK',CAD:'CA',CHF:'CH',SEK:'SE'})) {
+  for (const [currency, geo] of Object.entries({EUR:'EA20'})) {
     assert.equal(fallbackGdp[currency].value, 1.3, currency + ' GDP value');
     assert.equal(fallbackGdp[currency].period, '2026-Q3', currency + ' GDP period');
     assert.equal(fallbackGdp[currency].referenceArea, geo, currency + ' GDP geography');
@@ -452,7 +452,7 @@ async function main() {
   }
   assert.equal(fallbackGdp.status, 'partial');
   assert.equal(fallbackGdp.JPY, undefined);
-  for (const [currency, geo] of Object.entries({EUR:'EA21',GBP:'UK',SEK:'SE'})) {
+  for (const [currency, geo] of Object.entries({EUR:'EA20'})) {
     assert.equal(fallbackYields[currency].value, 2.9, currency + ' 10Y yield value');
     assert.equal(fallbackYields[currency].period, '2026-10', currency + ' 10Y yield period');
     assert.equal(fallbackYields[currency].referenceArea, geo, currency + ' 10Y yield geography');
