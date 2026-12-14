@@ -1,6 +1,8 @@
 'use strict';
 
-const BIS_POLICY_BASE = 'https://stats.bis.org/api/v1/data/WS_CBPOL/.?startPeriod=';
+// Restrict the BIS query at source to daily/monthly observations for G10 areas.
+// The previous wildcard key downloaded the global policy-rate dataset before filtering locally.
+const BIS_POLICY_BASE = 'https://stats.bis.org/api/v1/data/WS_CBPOL/D+M.US+XM+GB+JP+CA+AU+NZ+CH+SE+NO?startPeriod=';
 const OECD_BASE = 'https://sdmx.oecd.org/public/rest/data/';
 const CPI_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/';
 const HICP_FLOW = 'OECD.SDD.TPS,DSD_PRICES@DF_PRICES_HICP,1.0/';
