@@ -741,7 +741,7 @@ async function fetchOecdGdp() {
 
   const geoWarnings = await applyEurostatFallbacks(result, 'namq_10_gdp',
     {freq:'Q',unit:'CLV_PCH_SM',na_item:'B1GQ',s_adj:'SCA'},
-    {EUR:'EA20'}, {
+    {EUR:'EA20',USD:'US',GBP:'UK',CAD:'CA',CHF:'CH',SEK:'SE'}, {
       maxAgeDays:210,frequency:'Quarterly',
       source:'Eurostat quarterly real GDP growth',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/namq_10_gdp/default/table?lang=en',
