@@ -551,10 +551,12 @@ async function fetchNorwayCpi() {
   const timeId = ids.find(id => id === 'Tid');
   if (!contentsId || !groupId || !timeId) throw new Error('Statistics Norway CPI metadata dimensions changed.');
   const groupEntries = ssbCategoryEntries(metadata.dimension[groupId]);
-  const group = groupEntries.find(([code]) => {
-    const label = metadata.dimension[groupId].category.label;
-    return /all[- ]item/i.test(String(label && label[code] || code));
-  });
+  const groupLabels = metadata.dimension[groupId] && metadata.dimension[groupId].category &&
+    metadata.dimension[groupId].category.label || {};
+  // SSB table 14700 identifies the national all-items aggregate as code "00",
+  // labelled "Total" (not the literal phrase "all items").
+  const group = groupEntries.find(([code]) => code === '00' &&
+    String(groupLabels[code] || '').trim().toLowerCase() === 'total');
   if (!group) throw new Error('Statistics Norway CPI all-items category was not found.');
   const contentsEntries = ssbCategoryEntries(metadata.dimension[contentsId]);
   const indexSeries = contentsEntries.find(([code]) => code === 'KpiIndMnd');
@@ -640,8 +642,8 @@ async function fetchOecdCpi() {
   }
 
   const geoWarnings = await applyEurostatFallbacks(output, 'prc_hicp_minr',
-    {freq:'M',unit:'RCH_A',coicop:'CP00'},
-    {EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
+    {freq:'M',unit:'RCH_A',coicop18:'TOTAL'},
+    {EUR:'EA20',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
       maxAgeDays:120, frequency:'Monthly',
       source:'Eurostat HICP annual rate of change',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/prc_hicp_minr/default/table?lang=en',
@@ -691,7 +693,7 @@ async function fetchOecdUnemployment() {
   // comparability notes and must not be confused with the U.S. CPS series.
   const geoWarnings = await applyEurostatFallbacks(result, 'une_rt_m',
     {freq:'M',age:'TOTAL',s_adj:'SA',unit:'PC_ACT',sex:'T'},
-    {EUR:'EA21',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
+    {EUR:'EA20',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
       maxAgeDays:120,frequency:'Monthly',
       source:'Eurostat monthly seasonally adjusted unemployment rate',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/une_rt_m/default/table?lang=en',
@@ -739,7 +741,7 @@ async function fetchOecdGdp() {
 
   const geoWarnings = await applyEurostatFallbacks(result, 'namq_10_gdp',
     {freq:'Q',unit:'CLV_PCH_SM',na_item:'B1GQ',s_adj:'SCA'},
-    {EUR:'EA21',USD:'US',GBP:'UK',CAD:'CA',CHF:'CH',SEK:'SE'}, {
+    {EUR:'EA20'}, {
       maxAgeDays:210,frequency:'Quarterly',
       source:'Eurostat quarterly real GDP growth',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/namq_10_gdp/default/table?lang=en',
@@ -792,7 +794,7 @@ async function fetchOecdLongTermYields() {
   // for the euro area, Sweden and the United Kingdom (not all G10 economies).
   const geoWarnings = await applyEurostatFallbacks(result, 'irt_lt_mcby_m',
     {freq:'M',int_rt:'MCBY'},
-    {EUR:'EA21',GBP:'UK',SEK:'SE'}, {
+    {EUR:'EA20',GBP:'UK',SEK:'SE'}, {
       maxAgeDays:120,frequency:'Monthly average',
       source:'Eurostat EMU convergence criterion, long-term government bond yield',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/irt_lt_mcby_m/default/table?lang=en',
