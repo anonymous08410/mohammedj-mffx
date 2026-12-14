@@ -752,16 +752,28 @@ async function refreshExtendedData(data) {
     }
   }
 
-  await Promise.all([
-    run('BLS US labour', () => fetchBlsLabour(data)),
-    run('OECD labour participation', () => fetchOecdParticipation(data)),
-    run('OECD employment rate', () => fetchOecdEmploymentRate(data)),
-    run('FRED US macro and Treasury', () => fetchFred(data)),
-    run('CFTC COT positioning', () => fetchCftcCot(data)),
-    run('Twelve Data market quotes', () => fetchTwelveDataMarkets(data)),
-    run('FMP economic calendar', () => fetchFmpCalendar(data)),
-    run('Finnhub forex news', () => fetchFinnhubNews(data))
-  ]);
+  // Fetch provider payloads sequentially to cap peak memory on small instances.
+  const tasks = [
+    ['BLS US labour', () => fetchBlsLabour(data)],
+    ['OECD labour participation', () => fetchOecdParticipation(data)],
+    ['OECD employment rate', () => fetchOecdEmploymentRate(data)],
+    ['FRED US macro and Treasury', () => fetchFred(data)],
+    ['CFTC COT positioning', () => fetchCftcCot(data)],
+    ['Twelve Data market quotes', () => fetchTwelveDataMarkets(data)],
+    ['FMP economic calendar', () => fetchFmpCalendar(data)],
+    ['Finnhub forex news', () => fetchFinnhubNews(data)]
+  ];
+  for (const [name, task] of tasks) {
+    const before = process.memoryUsage();
+    console.log('[extendedData] ' + name + ' start; heap=' +
+      Math.round(before.heapUsed / 1024 / 1024) + 'MB, rss=' +
+      Math.round(before.rss / 1024 / 1024) + 'MB.');
+    await run(name, task);
+    const after = process.memoryUsage();
+    console.log('[extendedData] ' + name + ' end; heap=' +
+      Math.round(after.heapUsed / 1024 / 1024) + 'MB, rss=' +
+      Math.round(after.rss / 1024 / 1024) + 'MB.');
+  }
 
   const feedIndicators = {
     'BLS US labour': { countries: ['USD'], indicators: [
