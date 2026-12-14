@@ -10,7 +10,7 @@ const path = require('node:path');
 process.env.TWELVEDATA_API_KEY = 'test-key';
 process.env.TWELVEDATA_REQUEST_SPACING_MS = '0'; // keep offline mocked tests fast
 process.env.BLS_API_KEY = 'offline-test-key';
-delete process.env.FRED_API_KEY;
+process.env.FRED_API_KEY = 'offline-fred-test-key';
 delete process.env.FMP_API_KEY;
 delete process.env.FINNHUB_API_KEY;
 process.env.DATA_SNAPSHOT_DIR = path.join(os.tmpdir(), 'g10-macro-tests-' + process.pid);
@@ -30,6 +30,41 @@ let failGDP = false;
 let omitJPYFromCPI = false;
 let blsV1FallbackCalls = 0;
 global.fetch = async function (url, options) {
+  if (String(url).includes('api.stlouisfed.org/fred/series/observations')) {
+    const seriesId = new URL(String(url)).searchParams.get('series_id');
+    const latestDate = '2026-11-01';
+    const priorDate = '2026-10-01';
+    const observations = {
+      DGS2: [{date:'2026-12-11',value:'3.50'},{date:'2026-12-10',value:'3.48'}],
+      DGS10: [{date:'2026-12-11',value:'4.10'},{date:'2026-12-10',value:'4.08'}],
+      DGS30: [{date:'2026-12-11',value:'4.55'},{date:'2026-12-10',value:'4.52'}],
+      DFII5: [{date:'2026-12-11',value:'1.60'},{date:'2026-12-10',value:'1.58'}],
+      DFII10: [{date:'2026-12-11',value:'1.85'},{date:'2026-12-10',value:'1.82'}],
+      T5YIE: [{date:'2026-12-11',value:'2.20'},{date:'2026-12-10',value:'2.18'}],
+      T10YIE: [{date:'2026-12-11',value:'2.30'},{date:'2026-12-10',value:'2.28'}],
+      ICSA: [{date:'2026-12-12',value:'220000'},{date:'2026-12-05',value:'225000'}],
+      CCSA: [{date:'2026-12-12',value:'1900000'},{date:'2026-12-05',value:'1910000'}],
+      UNRATE: [{date:latestDate,value:'4.1'},{date:priorDate,value:'4.2'}],
+      CIVPART: [{date:latestDate,value:'61.8'},{date:priorDate,value:'61.7'}],
+      EMRATIO: [{date:latestDate,value:'59.3'},{date:priorDate,value:'59.2'}],
+      PAYEMS: [{date:latestDate,value:'158000'},{date:priorDate,value:'157850'}],
+      CES0500000003: [{date:latestDate,value:'38.0'},{date:'2025-11-01',value:'36.5'}],
+      AWHAETP: [{date:latestDate,value:'34.4'},{date:priorDate,value:'34.3'}],
+      JTSJOL: [{date:latestDate,value:'7200'},{date:priorDate,value:'7100'}],
+      JTSHIL: [{date:latestDate,value:'5365'},{date:priorDate,value:'5469'}],
+      JTSQUL: [{date:latestDate,value:'3300'},{date:priorDate,value:'3434'}],
+      JTSLDL: [{date:latestDate,value:'1567'},{date:priorDate,value:'1657'}]
+    };
+    if (seriesId === 'PCEPI' || seriesId === 'PCEPILFE') {
+      const base = seriesId === 'PCEPI' ? 110 : 105;
+      observations[seriesId] = Array.from({length:13},(_,index) => {
+        const month = new Date(Date.UTC(2026,10-index,1)).toISOString().slice(0,10);
+        return {date:month,value:String(base-index)};
+      });
+    }
+    if (!observations[seriesId]) throw new Error('Unexpected FRED series in test: ' + seriesId);
+    return response(JSON.stringify({observations:observations[seriesId]}));
+  }
   if (String(url).includes('api.bls.gov/publicAPI/v2/timeseries/data/')) {
     return response(JSON.stringify({
       status: 'REQUEST_NOT_PROCESSED',
@@ -187,8 +222,18 @@ function makeData() {
 
 async function main() {
   const { refreshLiveData } = require('./dataFetcher');
-  const data = makeData();
+  const { fetchBlsLabour } = require('./extendedDataProviders');
 
+  // Test direct BLS v2 quota fallback independently from the FRED-backed
+  // production path used when FRED_API_KEY is configured.
+  const savedFredKey = process.env.FRED_API_KEY;
+  delete process.env.FRED_API_KEY;
+  const directBlsData = makeData();
+  const directBls = await fetchBlsLabour(directBlsData);
+  process.env.FRED_API_KEY = savedFredKey;
+  assert.equal(directBls.apiVersion, 'v1');
+
+  const data = makeData();
   const healthy = await refreshLiveData(data);
   assert.equal(healthy.status, 'healthy', 'all five primary data feeds should report healthy');
   assert.equal(healthy.coreFeedsOk, 5);
@@ -215,12 +260,25 @@ async function main() {
   assert.equal(data.indicatorMeta.NOK.employment_rate.status, 'live');
   assert.equal(data.g10Data.NOK.labour.employmentRate, 60.5);
   assert.equal(data.indicatorMeta.USD.us_unemployment_cps.status, 'live');
+  assert.equal(data.indicatorMeta.USD.unemployment.status, 'live');
+  assert.equal(data.g10Data.USD.macroData.unemployment, 4.1);
+  assert.equal(data.indicatorMeta.USD.participation_rate.status, 'live');
+  assert.equal(data.indicatorMeta.USD.us_employment_population_ratio_cps.status, 'live');
+  assert.equal(data.g10Data.USD.labour.employmentChange, 150);
+  assert.equal(data.indicatorMeta.USD.average_hourly_earnings.status, 'live');
+  assert.equal(data.indicatorMeta.USD.average_weekly_hours.status, 'live');
+  assert.equal(data.indicatorMeta.USD.job_openings.status, 'live');
+  assert.equal(data.indicatorMeta.USD.hires.status, 'live');
+  assert.equal(data.indicatorMeta.USD.quits.status, 'live');
+  assert.equal(data.indicatorMeta.USD.layoffs.status, 'live');
+  assert.equal(data.indicatorMeta.USD.wage_growth.status, 'live');
+  assert.equal(data.extendedDataHealth.feeds['BLS US labour'].status, 'covered_by_fred');
   assert.equal(data.legacyCotData.USD.latest.commercialNet, 1000);
   assert.equal(data.legacyCotData.USD.latest.nonCommercialNet, 1500);
   assert.equal(data.legacyCotData.USD.history.length, 2);
   assert.equal(data.cotData.USD.latest.leveragedNet, 2000);
   assert.equal(data.marketData.quotes['EUR/USD'].price, 1.2345);
-  assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'not_configured');
+  assert.equal(data.extendedDataHealth.feeds['FRED US macro and Treasury'].status, 'ok');
 
   // Advance the release-feed cache window because this test deliberately
   // simulates a fresh provider response within the same test process.
