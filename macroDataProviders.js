@@ -493,6 +493,105 @@ async function fetchBISPolicyRates() {
   return result;
 }
 
+
+const SSB_API = 'https://data.ssb.no/api/pxwebapi/v2/tables/';
+
+function ssbCategoryEntries(dimension) {
+  const index = dimension && dimension.category && dimension.category.index;
+  if (Array.isArray(index)) return index.map((code, position) => [code, position]);
+  if (index && typeof index === 'object') {
+    return Object.entries(index).sort((a, b) => Number(a[1]) - Number(b[1]));
+  }
+  return [];
+}
+
+function ssbPeriod(period) {
+  const match = String(period || '').match(/^(\\d{4})M(\\d{2})$/);
+  return match ? match[1] + '-' + match[2] : String(period || '');
+}
+
+function parseSsbIndexSeries(dataset, selectedCodes) {
+  if (!dataset || !Array.isArray(dataset.id) || !Array.isArray(dataset.size) ||
+      !dataset.dimension || dataset.value === undefined) {
+    throw new Error('Statistics Norway returned an unsupported JSON-stat2 dataset.');
+  }
+  const timePosition = dataset.id.indexOf('Tid');
+  if (timePosition < 0) throw new Error('Statistics Norway CPI response has no time dimension.');
+  const dimensions = dataset.id.map(id => ssbCategoryEntries(dataset.dimension[id]));
+  const timeEntries = dimensions[timePosition];
+  const records = [];
+  for (const [timeCode, timeIndex] of timeEntries) {
+    let flatIndex = 0;
+    for (let dimensionIndex = 0; dimensionIndex < dataset.id.length; dimensionIndex++) {
+      const id = dataset.id[dimensionIndex];
+      const entries = dimensions[dimensionIndex];
+      let entry;
+      if (id === 'Tid') entry = [timeCode, timeIndex];
+      else {
+        const wanted = selectedCodes[id];
+        entry = entries.find(item => item[0] === wanted);
+      }
+      if (!entry) throw new Error('Statistics Norway CPI response is missing category ' + id + '.');
+      flatIndex = flatIndex * Number(dataset.size[dimensionIndex]) + Number(entry[1]);
+    }
+    const raw = Array.isArray(dataset.value) ? dataset.value[flatIndex] : dataset.value[String(flatIndex)];
+    if (raw === null || raw === undefined || !Number.isFinite(Number(raw))) continue;
+    records.push({period:ssbPeriod(timeCode),value:Number(raw)});
+  }
+  records.sort((a,b) => (parsePeriodDate(a.period)?.getTime() || 0) - (parsePeriodDate(b.period)?.getTime() || 0));
+  return records;
+}
+
+async function fetchNorwayCpi() {
+  const table = '14700';
+  const metadata = await fetchJson(SSB_API + table + '/metadata?lang=en');
+  const ids = metadata && Array.isArray(metadata.id) ? metadata.id : [];
+  const contentsId = ids.find(id => id === 'ContentsCode');
+  const groupId = ids.find(id => id === 'VareTjenesteGrp');
+  const timeId = ids.find(id => id === 'Tid');
+  if (!contentsId || !groupId || !timeId) throw new Error('Statistics Norway CPI metadata dimensions changed.');
+  const groupEntries = ssbCategoryEntries(metadata.dimension[groupId]);
+  const group = groupEntries.find(([code]) => {
+    const label = metadata.dimension[groupId].category.label;
+    return /all[- ]item/i.test(String(label && label[code] || code));
+  });
+  if (!group) throw new Error('Statistics Norway CPI all-items category was not found.');
+  const contentsEntries = ssbCategoryEntries(metadata.dimension[contentsId]);
+  const indexSeries = contentsEntries.find(([code]) => code === 'KpiIndMnd');
+  if (!indexSeries) throw new Error('Statistics Norway CPI monthly index series was not found.');
+  const params = new URLSearchParams({
+    lang:'en',
+    ['valueCodes[' + timeId + ']']:'from(' + (new Date().getUTCFullYear() - 5) + 'M01)',
+    ['valueCodes[' + groupId + ']']:group[0],
+    ['valueCodes[' + contentsId + ']']:indexSeries[0],
+    outputFormat:'json-stat2'
+  });
+  const dataset = await fetchJson(SSB_API + table + '/data?' + params.toString());
+  const indices = parseSsbIndexSeries(dataset, {[groupId]:group[0],[contentsId]:indexSeries[0]});
+  const byPeriod = new Map(indices.map(row => [row.period,row.value]));
+  const history = [];
+  for (const row of indices) {
+    const date = parsePeriodDate(row.period);
+    if (!date) continue;
+    const priorPeriod = new Date(Date.UTC(date.getUTCFullYear() - 1,date.getUTCMonth(),1))
+      .toISOString().slice(0,7);
+    const prior = byPeriod.get(priorPeriod);
+    if (Number.isFinite(prior) && prior !== 0) {
+      history.push({period:row.period,value:(row.value / prior - 1) * 100});
+    }
+  }
+  if (!history.length) throw new Error('Statistics Norway CPI series has no year-over-year comparison observations.');
+  const latest = history[history.length - 1];
+  if (ageDays(latest.period) > 120) throw new Error('Statistics Norway CPI latest observation is too old.');
+  return {
+    value:latest.value,period:latest.period,frequency:'Monthly',
+    source:'Statistics Norway (SSB), Consumer Price Index, all items',
+    sourceUrl:'https://www.ssb.no/en/statbank/table/14700',
+    definition:'National all-items CPI, year-over-year change calculated from the published monthly index levels; not HICP.',
+    unit:'%',history
+  };
+}
+
 async function fetchOecdCpi() {
   const output = {};
   const warnings = [];
@@ -534,7 +633,7 @@ async function fetchOecdCpi() {
 
   // HICP is the harmonised price measure for the euro area and a number of
   // European G10 economies. Keep it explicitly labelled as HICP, not national CPI.
-  const geoWarnings = await applyEurostatFallbacks(output, 'prc_hicp_minr',
+  // Prefer Norway's national CPI over the HICP fallback when OECD national CPI is unavailable.\n  if (!output.NOK) {\n    try { output.NOK = await fetchNorwayCpi(); }\n    catch (error) { warnings.push('Norway national CPI fallback: ' + String(error.message || error)); }\n  }\n\n  const geoWarnings = await applyEurostatFallbacks(output, 'prc_hicp_minr',
     {freq:'M',unit:'RCH_A',coicop:'CP00'},
     {EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
       maxAgeDays:120, frequency:'Monthly',
@@ -708,5 +807,5 @@ async function fetchOecdLongTermYields() {
 module.exports = {
   G10, ensureCurrency, setMeta,
   fetchBISPolicyRates, getPolicyRateStatus, applyOfficialPolicyRateBenchmarks, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
-  fetchOecdLongTermYields, ageDays
+  fetchOecdLongTermYields, fetchNorwayCpi, ageDays
 };
