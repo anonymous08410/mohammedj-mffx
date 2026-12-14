@@ -122,7 +122,7 @@ async function refreshLiveData(data) {
   const failures = [];
   let updatedIndicators = 0;
 
-  const coreRefreshIntervalMs = 6 * 60 * 60 * 1000; // release-based macro series do not need 15-minute polling
+  const coreRefreshIntervalMs = 24 * 60 * 60 * 1000; // official daily/monthly/quarterly macro feeds are checked once per day
   data.coreFeedLastAttempt = data.coreFeedLastAttempt || {};
   async function runFeed(name, action) {
     const previous = data.liveDataHealth && data.liveDataHealth.feeds && data.liveDataHealth.feeds[name];
