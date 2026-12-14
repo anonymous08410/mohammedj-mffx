@@ -425,13 +425,16 @@ async function main() {
     fetchOecdCpi(), fetchOecdUnemployment(), fetchOecdGdp(), fetchOecdLongTermYields()
   ]);
   failOecdFeeds = false;
-  for (const [currency, geo] of Object.entries({EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'})) {
+  for (const [currency, geo] of Object.entries({EUR:'EA21',GBP:'UK',CHF:'CH',SEK:'SE'})) {
     assert.equal(fallbackCpi[currency].value, 2.4, currency + ' HICP value');
     assert.equal(fallbackCpi[currency].period, '2026-11', currency + ' HICP period');
     assert.equal(fallbackCpi[currency].referenceArea, geo, currency + ' HICP geography');
     assert.match(fallbackCpi[currency].source, /Eurostat HICP/);
   }
-  assert.equal(fallbackCpi.NOK.source, 'Statistics Norway (SSB), Consumer Price Index, all items');\n  assert.equal(fallbackCpi.NOK.period, '2026-11');\n  assert.ok(Math.abs(fallbackCpi.NOK.value - 3.2) < 1e-9, 'Norway national CPI should be calculated from the index levels');\n  assert.equal(fallbackCpi.status, 'partial');
+  assert.equal(fallbackCpi.NOK.source, 'Statistics Norway (SSB), Consumer Price Index, all items');
+  assert.equal(fallbackCpi.NOK.period, '2026-11');
+  assert.ok(Math.abs(fallbackCpi.NOK.value - 3.2) < 1e-9, 'Norway national CPI should be calculated from the index levels');
+  assert.equal(fallbackCpi.status, 'partial');
   assert.equal(fallbackCpi.USD, undefined);
   for (const [currency, geo] of Object.entries({EUR:'EA21',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'})) {
     assert.equal(fallbackUnemployment[currency].value, 6.3, currency + ' unemployment value');
