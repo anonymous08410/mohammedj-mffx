@@ -33,6 +33,50 @@ async function probe(name, action) {
 }
 
 
+async function inspectMetadata(name, url, kind) {
+  const started = Date.now();
+  try {
+    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    const payload = await response.json();
+    let structure;
+    if (kind === 'ssb') {
+      structure = {
+        id: payload.id,
+        dimensions: Object.fromEntries((payload.id || []).map(id => {
+          const dimension = payload.dimension && payload.dimension[id] || {};
+          const category = dimension.category || {};
+          const index = category.index || {};
+          const labels = category.label || {};
+          const codes = Array.isArray(index) ? index : Object.keys(index).sort((a,b) => Number(index[a])-Number(index[b]));
+          return [id, codes.map(code => ({ code, label: labels[code] || '' })).slice(0, 100)];
+        }))
+      };
+    } else {
+      structure = {
+        keys: Object.keys(payload || {}),
+        id: payload.id,
+        dimensionIds: Object.keys(payload.dimension || {}),
+        dimensions: Object.fromEntries(Object.entries(payload.dimension || {}).map(([id, dimension]) => {
+          const category = dimension && dimension.category || {};
+          return [id, {
+            codes: Object.keys(category.index || category.label || {}).slice(0, 30),
+            labels: category.label || {}
+          }];
+        }))
+      };
+    }
+    process.stdout.write(JSON.stringify({
+      diagnostic: name, httpStatus: response.status, ok: response.ok,
+      structure, durationMs: Date.now() - started
+    }) + '\\n');
+  } catch (error) {
+    process.stdout.write(JSON.stringify({
+      diagnostic: name, error: String(error && error.message || error),
+      durationMs: Date.now() - started
+    }) + '\\n');
+  }
+}
+
 async function rawProbe(name, url) {
   const started = Date.now();
   try {
@@ -63,10 +107,10 @@ async function rawProbe(name, url) {
   ];
   await rawProbe('OECD single-country CPI control query',
     'https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/USA.M.N.CPI.PA._T.N.GY?startPeriod=2021-01&dimensionAtObservation=AllDimensions&format=csvfile');
-  await rawProbe('Eurostat HICP control query',
-    'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&lang=en&freq=M&unit=RCH_A&coicop=CP00&geo=EA20');
-  await rawProbe('Statistics Norway CPI metadata',
-    'https://data.ssb.no/api/pxwebapi/v2/tables/14700/metadata?lang=en');
+  await inspectMetadata('Eurostat HICP dataset structure',
+    'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&lang=en&geo=EA20', 'eurostat');
+  await inspectMetadata('Statistics Norway CPI metadata dimensions',
+    'https://data.ssb.no/api/pxwebapi/v2/tables/14700/metadata?lang=en', 'ssb');
   let available = 0;
   for (const [name, action] of checks) {
     if (await probe(name, action)) available++;
