@@ -17,7 +17,7 @@ function ensureIntegrityModel(data) {
   data.indicatorMeta = data.indicatorMeta || {};
   data.liveFields = data.liveFields || {};
   const defaults = {
-    policy_rate: 'BIS policy-rate feed has not supplied a verified observation yet.',
+    policy_rate: 'Official G10 central-bank policy decision has not supplied a verified observation yet.',
     cpi_yoy: 'OECD CPI feed has not supplied a verified observation yet.',
     unemployment: 'OECD unemployment feed has not supplied a verified observation yet.',
     gdp_growth: 'OECD GDP feed has not supplied a verified observation yet.',
@@ -156,7 +156,7 @@ async function refreshLiveData(data) {
 
   // Run large provider downloads one at a time to avoid simultaneous CSV/JSON
   // payloads exhausting the small Render instance's Node heap.
-  const policy = await runFeed('BIS policy rates', async () => { const rows = await providers.fetchBISPolicyRates(); if (!Object.keys(rows).length) throw new Error('BIS returned no matching G10 policy-rate observations'); return rows; });
+  const policy = await runFeed('Official G10 policy rates', async () => { const rows = await providers.fetchBISPolicyRates(); if (!Object.keys(rows).length) throw new Error('BIS returned no matching G10 policy-rate observations'); return rows; });
   const cpi = await runFeed('OECD headline CPI', async () => { const rows = await providers.fetchOecdCpi(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 CPI observations'); return rows; });
   const unemployment = await runFeed('OECD unemployment', async () => { const rows = await providers.fetchOecdUnemployment(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 unemployment observations'); return rows; });
   const gdp = await runFeed('OECD real GDP', async () => { const rows = await providers.fetchOecdGdp(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 GDP observations'); return rows; });
@@ -214,13 +214,30 @@ async function refreshLiveData(data) {
     }
   }
   for (const [feedName, rows] of [
-    ['BIS policy rates', policy],
+    ['Official G10 policy rates', policy],
     ['OECD headline CPI', cpi],
     ['OECD unemployment', unemployment],
     ['OECD real GDP', gdp],
     ['OECD 10Y government yields', yields10y]
   ]) {
     if (rows) feedResults[feedName].countriesUpdated = Object.keys(rows).filter(ccy => G10[ccy]).length;
+  }
+
+  // Re-evaluate policy freshness on every refresh cycle, even when the
+  // daily provider result is cached. A scheduled decision date makes the
+  // previous official rate STALE until a new decision is reviewed and coded.
+  const stalePolicyCurrencies = [];
+  for (const code of Object.keys(G10)) {
+    const meta = data.indicatorMeta && data.indicatorMeta[code] && data.indicatorMeta[code].policy_rate;
+    if (!meta || !meta.decisionDate) continue;
+    meta.status = providers.getPolicyRateStatus(meta);
+    if (meta.status !== 'live') stalePolicyCurrencies.push(code);
+  }
+  if (stalePolicyCurrencies.length && feedResults['Official G10 policy rates']) {
+    feedResults['Official G10 policy rates'].status = 'partial';
+    feedResults['Official G10 policy rates'].staleCurrencies = stalePolicyCurrencies;
+    feedResults['Official G10 policy rates'].reason =
+      'A scheduled central-bank decision date has passed; last-confirmed rates remain visible but are excluded from current differentials.';
   }
 
   if (fx) {
@@ -232,7 +249,7 @@ async function refreshLiveData(data) {
 
 
   const freshnessChecks = [
-    ['BIS policy rates', 'policy_rate', policy],
+    ['Official G10 policy rates', 'policy_rate', policy],
     ['OECD headline CPI', 'cpi_yoy', cpi],
     ['OECD unemployment', 'unemployment', unemployment],
     ['OECD real GDP', 'gdp_growth', gdp],
@@ -251,7 +268,7 @@ async function refreshLiveData(data) {
     }
   }
 
-  const coreFeeds = ['BIS policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP', 'OECD 10Y government yields'];
+  const coreFeeds = ['Official G10 policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP', 'OECD 10Y government yields'];
   const coverage = {};
   for (const name of coreFeeds) {
     const count = feedResults[name]?.countriesUpdated || 0;
