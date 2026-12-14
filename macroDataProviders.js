@@ -536,7 +536,7 @@ async function fetchOecdCpi() {
       maxAgeDays:120, frequency:'Monthly',
       source:'Eurostat HICP annual rate of change',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/prc_hicp_minr/default/table?lang=en',
-      definition:'All-items Harmonised Index of Consumer Prices, annual rate of change. This is a harmonised HICP measure and is not interchangeable with every country's national CPI.'
+      definition:'All-items Harmonised Index of Consumer Prices, annual rate of change. This is a harmonised HICP measure and is not interchangeable with every national CPI series.'
     });
   warnings.push(...geoWarnings);
   if (!Object.keys(output).some(code => G10[code])) {
