@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 process.env.TWELVEDATA_API_KEY = 'test-key';
+process.env.TWELVEDATA_REQUEST_SPACING_MS = '0'; // keep offline mocked tests fast
 process.env.BLS_API_KEY = 'offline-test-key';
 delete process.env.FRED_API_KEY;
 delete process.env.FMP_API_KEY;
