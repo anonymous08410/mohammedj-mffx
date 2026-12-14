@@ -101,6 +101,7 @@ body{background:var(--bg);color:var(--text-primary)}
 .ma-table td small{display:block;font-size:9px;color:var(--text-muted);margin-top:2px}
 .ma-table-metric{background:transparent;border:0;color:#e7edf6;font:inherit;font-weight:800;cursor:pointer;padding:2px}
 .ma-table-metric:hover{color:#c4b5fd;text-decoration:underline}
+.ma-policy-rate{display:flex;flex-direction:column;align-items:flex-end;gap:2px}.ma-policy-rate strong{font-size:11px;color:#e8eef8}.ma-policy-rate small{font-size:8px;line-height:1.35;white-space:normal;max-width:180px}
 .ma-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:18px}
 .ma-two-col{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
 .ma-card{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:13px;min-width:0}
