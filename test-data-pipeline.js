@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { getPolicyRateStatus, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp, fetchOecdLongTermYields } = require('./macroDataProviders');
+const { getPolicyRateStatus, ageDays, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp, fetchOecdLongTermYields } = require('./macroDataProviders');
 
 process.env.TWELVEDATA_API_KEY = 'test-key';
 process.env.TWELVEDATA_REQUEST_SPACING_MS = '0'; // keep offline mocked tests fast
@@ -286,6 +286,8 @@ function makeData() {
 }
 
 async function main() {
+  const tomorrow = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  assert.equal(ageDays(tomorrow), Infinity, 'future-dated observations must be rejected as stale/invalid');
   const { refreshLiveData, ensureIntegrityModel } = require('./dataFetcher');
   const { fetchBlsLabour } = require('./extendedDataProviders');
 
