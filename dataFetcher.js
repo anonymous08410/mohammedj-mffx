@@ -13,7 +13,7 @@ const path = require('path');
 
 const SNAPSHOT_DIR = process.env.DATA_SNAPSHOT_DIR || path.join(__dirname, 'data-snapshots');
 
-function ensureIntegrityModel(data) {
+function ensureIntegrityModel(data, asOfDate) {
   data.indicatorMeta = data.indicatorMeta || {};
   data.liveFields = data.liveFields || {};
   const defaults = {
@@ -51,7 +51,7 @@ function ensureIntegrityModel(data) {
   // Install the date-stamped official benchmarks before the HTTP server starts
   // accepting requests. This prevents seeded policy values from being exposed
   // during the asynchronous BIS/history refresh.
-  const officialPolicyReadings = providers.applyOfficialPolicyRateBenchmarks(data);
+  const officialPolicyReadings = providers.applyOfficialPolicyRateBenchmarks(data, asOfDate);
   for (const [code, reading] of Object.entries(officialPolicyReadings)) {
     updateCentralBankArray(data, code, reading.value, data.indicatorMeta[code].policy_rate);
   }
