@@ -442,8 +442,12 @@ async function main() {
   const partial = await refreshLiveData(data);
   assert.equal(partial.status, 'partial');
   assert.equal(partial.coreFeedsOk, 4);
-  assert.equal(data.indicatorMeta.USD.gdp_growth.status, 'stale');
+  // Eurostat is an independent fallback for the U.S. GDP series when OECD is down.
+  assert.equal(data.indicatorMeta.USD.gdp_growth.status, 'live');
   assert.equal(data.indicatorMeta.USD.gdp_growth.period, '2026-Q3');
+  assert.match(data.indicatorMeta.USD.gdp_growth.source, /Eurostat quarterly real GDP/);
+  // Japan is not in this Eurostat GDP fallback map and must retain its stale marker.
+  assert.equal(data.indicatorMeta.JPY.gdp_growth.status, 'stale');
 
   fs.rmSync(process.env.DATA_SNAPSHOT_DIR, { recursive: true, force: true });
   process.stdout.write('PASS: G10 coverage, source periods, SEK/NOK creation, 10Y yields, partial-country handling, and stale-feed failure handling.\n');
