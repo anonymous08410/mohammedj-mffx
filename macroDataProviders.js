@@ -295,7 +295,11 @@ function parsePeriodDate(period) {
 
 function ageDays(period) {
   const date = parsePeriodDate(period);
-  return date ? Math.max(0, (Date.now() - date.getTime()) / 86400000) : Infinity;
+  if (!date) return Infinity;
+  const age = (Date.now() - date.getTime()) / 86400000;
+  // Future-dated observations are invalid, not fresh. Allow a one-day
+  // tolerance for timezone/reporting-date boundaries, but reject anything later.
+  return age < -1 ? Infinity : Math.max(0, age);
 }
 
 function latestByArea(rows, aliases) {
@@ -704,5 +708,5 @@ async function fetchOecdLongTermYields() {
 module.exports = {
   G10, ensureCurrency, setMeta,
   fetchBISPolicyRates, getPolicyRateStatus, applyOfficialPolicyRateBenchmarks, fetchOecdCpi, fetchOecdUnemployment, fetchOecdGdp,
-  fetchOecdLongTermYields
+  fetchOecdLongTermYields, ageDays
 };
