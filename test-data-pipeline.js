@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { getPolicyRateStatus } = require('./macroDataProviders');
 
 process.env.TWELVEDATA_API_KEY = 'test-key';
 process.env.TWELVEDATA_REQUEST_SPACING_MS = '0'; // keep offline mocked tests fast
@@ -239,7 +240,24 @@ async function main() {
   assert.equal(healthy.coreFeedsOk, 5);
   assert.ok(blsV1FallbackCalls >= 1, 'BLS should fall back to public v1 when the registered v2 daily quota is exhausted');
   assert.equal(Object.keys(data.g10Data).length, 10, 'SEK and NOK should be added');
-  assert.equal(healthy.countryCoverage['BIS policy rates'].countriesUpdated, 10);
+  assert.equal(healthy.countryCoverage['Official G10 policy rates'].countriesUpdated, 10);
+  const expectedPolicyRates = {
+    USD: 4.125, EUR: 2.50, GBP: 4.00, JPY: 1.25, CAD: 2.75,
+    AUD: 4.85, NZD: 3.00, CHF: 0.00, SEK: 2.00, NOK: 4.50
+  };
+  for (const [code, expected] of Object.entries(expectedPolicyRates)) {
+    assert.equal(data.g10Data[code].rate, expected, code + ' official policy benchmark');
+    assert.equal(data.indicatorMeta[code].policy_rate.status, 'live', code + ' policy rate should be live before its next decision');
+  }
+  assert.equal(data.indicatorMeta.USD.policy_rate.rateLower, 4.00);
+  assert.equal(data.indicatorMeta.USD.policy_rate.rateUpper, 4.25);
+  assert.equal(data.indicatorMeta.USD.policy_rate.benchmark, 'Federal funds target-range midpoint');
+  assert.equal(data.indicatorMeta.USD.policy_rate.decisionDate, '2026-12-09');
+  assert.equal(data.indicatorMeta.USD.policy_rate.effectiveDate, '2026-12-10');
+  assert.equal(data.indicatorMeta.USD.policy_rate.nextDecisionDate, '2027-01-27');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-11-04',nextDecisionDate:'2026-12-16'}, '2026-12-15'), 'live');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-11-04',nextDecisionDate:'2026-12-16'}, '2026-12-16'), 'stale');
+  assert.equal(getPolicyRateStatus({decisionDate:'2026-08-01'}, '2026-12-14'), 'stale');
   assert.equal(healthy.countryCoverage['OECD headline CPI'].countriesUpdated, 10);
   assert.equal(healthy.countryCoverage['OECD unemployment'].countriesUpdated, 10);
   assert.equal(healthy.countryCoverage['OECD real GDP'].countriesUpdated, 10);
