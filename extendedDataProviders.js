@@ -383,7 +383,11 @@ function fredUrl(seriesId, key) {
   // Keep enough history for the dashboard charts without requesting the API's
   // default maximum. Daily yields need about 18 months; monthly PCE needs 10y;
   // weekly claims need about 6.5y.
-  const limit = ['PCEPI','PCEPILFE'].includes(seriesId) ? 120
+  const monthlySeries = [
+    'PCEPI','PCEPILFE','UNRATE','CIVPART','EMRATIO','PAYEMS',
+    'CES0500000003','AWHAETP','JTSJOL','JTSHIL','JTSQUL','JTSLDL'
+  ];
+  const limit = monthlySeries.includes(seriesId) ? 120
     : ['ICSA','CCSA'].includes(seriesId) ? 350 : 400;
   return 'https://api.stlouisfed.org/fred/series/observations?series_id=' + encodeURIComponent(seriesId) +
     '&api_key=' + encodeURIComponent(key) + '&file_type=json&sort_order=desc&limit=' + limit;
@@ -392,10 +396,16 @@ function fredUrl(seriesId, key) {
 async function fetchFred(data) {
   const key = process.env.FRED_API_KEY;
   if (!key) return { status: 'not_configured', reason: 'FRED_API_KEY is not set.' };
-  const ids = ['DGS2','DGS10','DGS30','DFII5','DFII10','T5YIE','T10YIE','PCEPI','PCEPILFE','ICSA','CCSA'];
+  const ids = [
+    'DGS2','DGS10','DGS30','DFII5','DFII10','T5YIE','T10YIE',
+    'PCEPI','PCEPILFE','ICSA','CCSA',
+    // Official BLS source series mirrored in FRED: CPS, CES payrolls/earnings/hours and JOLTS.
+    'UNRATE','CIVPART','EMRATIO','PAYEMS','CES0500000003','AWHAETP',
+    'JTSJOL','JTSHIL','JTSQUL','JTSLDL'
+  ];
   const series = {};
-  // Avoid retaining eleven simultaneous HTTP response bodies and parsed
-  // arrays in memory on the 512 MB free instance.
+  // Avoid retaining simultaneous HTTP response bodies and parsed arrays
+  // in memory on the 512 MB free instance.
   for (const id of ids) {
     const json = await getJson(fredUrl(id, key));
     const rows = (json.observations || []).filter(row => row.value !== '.' && Number.isFinite(Number(row.value)));
@@ -516,6 +526,107 @@ async function fetchFred(data) {
         unit: 'claims', history: series[keyName === 'initial_claims' ? 'ICSA' : 'CCSA'].slice(0,240).reverse().map(item => ({period:item.date,value:Number(item.value)})) });
     }
   }
+  if (usd) {
+    usd.labour = usd.labour || {};
+    usd.macroData = usd.macroData || {};
+    const labourDefinitions = [
+      ['UNRATE','unemployment','US unemployment rate (CPS)','%','labour','usUnemploymentCps'],
+      ['CIVPART','participation_rate','US labour-force participation (CPS)','%','labour','usParticipationCps'],
+      ['EMRATIO','us_employment_population_ratio_cps','US employment-population ratio (CPS)','%','labour','cpsEmploymentPopulationRatio'],
+      ['PAYEMS','nonfarm_payroll_employment','Total nonfarm payroll employment','thousand jobs','labour','nonfarmPayrollEmployment'],
+      ['CES0500000003','average_hourly_earnings','Average hourly earnings, total private','USD/hour','labour','average_hourly_earnings'],
+      ['AWHAETP','average_weekly_hours','Average weekly hours, total private','hours','labour','average_weekly_hours'],
+      ['JTSJOL','job_openings','JOLTS job openings, total nonfarm','thousand jobs','labour','jobOpenings'],
+      ['JTSHIL','hires','JOLTS hires, total nonfarm','thousand jobs','labour','hires'],
+      ['JTSQUL','quits','JOLTS quits, total nonfarm','thousand jobs','labour','quits'],
+      ['JTSLDL','layoffs','JOLTS layoffs and discharges, total nonfarm','thousand jobs','labour','layoffs']
+    ];
+    for (const [id, indicatorKey, label, unit, target, field] of labourDefinitions) {
+      const row = latest(id);
+      const history = series[id].slice().reverse().map(item => ({
+        period: item.date.slice(0,7), value: Number(item.value)
+      })).filter(item => Number.isFinite(item.value));
+      usd[target][field] = row.value;
+      writeMeta(data, 'USD', indicatorKey, {
+        value: row.value, period: row.period, frequency: 'Monthly', history,
+        source: 'U.S. Bureau of Labor Statistics, via Federal Reserve Bank of St. Louis FRED',
+        sourceUrl: 'https://fred.stlouisfed.org/series/' + id,
+        definition: label + '; official seasonally adjusted BLS series distributed through FRED.',
+        unit
+      });
+    }
+
+    const unemployment = latest('UNRATE');
+    usd.macroData.unemployment = unemployment.value;
+    usd.labour.usUnemploymentCps = unemployment.value;
+    writeMeta(data, 'USD', 'us_unemployment_cps', {
+      value: unemployment.value, period: unemployment.period, frequency: 'Monthly',
+      history: series.UNRATE.slice().reverse().map(item => ({period:item.date.slice(0,7),value:Number(item.value)})),
+      source: 'U.S. Bureau of Labor Statistics CPS, via FRED',
+      sourceUrl: 'https://fred.stlouisfed.org/series/UNRATE',
+      definition: 'Civilian unemployment rate, age 16+, seasonally adjusted; household survey.',
+      unit: '%'
+    });
+
+    const participation = latest('CIVPART');
+    usd.macroData.participationRate = participation.value;
+    usd.labour.usParticipationCps = participation.value;
+    writeMeta(data, 'USD', 'us_participation_cps', {
+      value: participation.value, period: participation.period, frequency: 'Monthly',
+      history: series.CIVPART.slice().reverse().map(item => ({period:item.date.slice(0,7),value:Number(item.value)})),
+      source: 'U.S. Bureau of Labor Statistics CPS, via FRED',
+      sourceUrl: 'https://fred.stlouisfed.org/series/CIVPART',
+      definition: 'Civilian labour-force participation rate, age 16+, seasonally adjusted; household survey.',
+      unit: '%'
+    });
+
+    const payrollRows = series.PAYEMS;
+    if (payrollRows.length > 1) {
+      const payroll = latest('PAYEMS');
+      const change = payroll.value - Number(payrollRows[1].value);
+      usd.labour.employmentChange = change;
+      usd.macroData.NFP = Math.round(change * 1000);
+      const changeHistory = payrollRows.slice(0,-1).map((item,index) => ({
+        period: item.date.slice(0,7),
+        value: Number(item.value) - Number(payrollRows[index+1].value)
+      })).reverse().filter(item => Number.isFinite(item.value));
+      writeMeta(data, 'USD', 'employment_change', {
+        value: change, period: payroll.period, frequency: 'Monthly', history: changeHistory,
+        source: 'U.S. Bureau of Labor Statistics CES, via FRED',
+        sourceUrl: 'https://fred.stlouisfed.org/series/PAYEMS',
+        definition: 'Month-over-month change in total nonfarm payroll employment; thousands of jobs, seasonally adjusted.',
+        unit: 'thousand jobs'
+      });
+    }
+
+    const wageRows = series.CES0500000003;
+    const wageLatest = latest('CES0500000003');
+    const wageAgo = wageRows.find(item => {
+      const date = new Date(item.date + 'T00:00:00Z');
+      date.setUTCFullYear(date.getUTCFullYear() + 1);
+      return date.toISOString().slice(0,10) === wageLatest.period;
+    });
+    if (wageAgo && Number(wageAgo.value) !== 0) {
+      const wageGrowth = (wageLatest.value / Number(wageAgo.value) - 1) * 100;
+      usd.macroData.wageGrowth = wageGrowth;
+      const wageHistory = wageRows.slice().reverse().map((item,index,rows) => {
+        const future = rows.find(candidate => {
+          const date = new Date(item.date + 'T00:00:00Z');
+          date.setUTCFullYear(date.getUTCFullYear() + 1);
+          return candidate.date === date.toISOString().slice(0,10);
+        });
+        return future ? {period:item.date.slice(0,7),value:(Number(future.value)/Number(item.value)-1)*100} : null;
+      }).filter(Boolean);
+      writeMeta(data, 'USD', 'wage_growth', {
+        value: wageGrowth, period: wageLatest.period, frequency: 'Monthly', history: wageHistory,
+        source: 'U.S. Bureau of Labor Statistics CES, via FRED',
+        sourceUrl: 'https://fred.stlouisfed.org/series/CES0500000003',
+        definition: 'Year-over-year change in average hourly earnings, total private, calculated from published monthly levels.',
+        unit: '%'
+      });
+    }
+  }
+
   const periods = ids.map(id => series[id][0].date).sort();
   return { seriesUpdated: ids.length, source: 'Federal Reserve Bank of St. Louis FRED', latestObservation: periods[periods.length - 1] };
 }
