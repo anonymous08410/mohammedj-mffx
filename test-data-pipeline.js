@@ -444,7 +444,7 @@ async function main() {
   }
   assert.equal(fallbackUnemployment.status, 'partial');
   assert.equal(fallbackUnemployment.CAD, undefined);
-  for (const [currency, geo] of Object.entries({EUR:'EA20'})) {
+  for (const [currency, geo] of Object.entries({EUR:'EA20',USD:'US',GBP:'UK',CAD:'CA',CHF:'CH',SEK:'SE'})) {
     assert.equal(fallbackGdp[currency].value, 1.3, currency + ' GDP value');
     assert.equal(fallbackGdp[currency].period, '2026-Q3', currency + ' GDP period');
     assert.equal(fallbackGdp[currency].referenceArea, geo, currency + ' GDP geography');
