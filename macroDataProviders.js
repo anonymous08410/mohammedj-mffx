@@ -506,7 +506,7 @@ function ssbCategoryEntries(dimension) {
 }
 
 function ssbPeriod(period) {
-  const match = String(period || '').match(/^(\\d{4})M(\\d{2})$/);
+  const match = String(period || '').match(/^(\d{4})M(\d{2})$/);
   return match ? match[1] + '-' + match[2] : String(period || '');
 }
 
