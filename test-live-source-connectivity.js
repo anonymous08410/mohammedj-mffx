@@ -67,12 +67,12 @@ async function inspectMetadata(name, url, kind) {
     process.stdout.write(JSON.stringify({
       diagnostic: name, httpStatus: response.status, ok: response.ok,
       structure, durationMs: Date.now() - started
-    }) + '\\n');
+    }) + '\n');
   } catch (error) {
     process.stdout.write(JSON.stringify({
       diagnostic: name, error: String(error && error.message || error),
       durationMs: Date.now() - started
-    }) + '\\n');
+    }) + '\n');
   }
 }
 
@@ -85,14 +85,14 @@ async function rawProbe(name, url) {
     const body = (await response.text()).slice(0, 1200);
     process.stdout.write(JSON.stringify({
       diagnostic: name, httpStatus: response.status,
-      ok: response.ok, body: body.replace(/\\s+/g, ' ').slice(0, 700),
+      ok: response.ok, body: body.replace(/\s+/g, ' ').slice(0, 700),
       durationMs: Date.now() - started
-    }) + '\\n');
+    }) + '\n');
   } catch (error) {
     process.stdout.write(JSON.stringify({
       diagnostic: name, error: String(error && error.message || error),
       durationMs: Date.now() - started
-    }) + '\\n');
+    }) + '\n');
   }
 }
 
