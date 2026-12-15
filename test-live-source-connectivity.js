@@ -4,6 +4,18 @@
 // This is intentionally separate from the deterministic mocked test suite.
 const providers = require('./macroDataProviders');
 
+// Bound every diagnostic request so a slow upstream cannot occupy a CI runner
+// indefinitely. Provider adapters have their own timeouts; these cover raw probes.
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function probe(name, action) {
   const started = Date.now();
   try {
@@ -36,7 +48,7 @@ async function probe(name, action) {
 async function inspectMetadata(name, url, kind) {
   const started = Date.now();
   try {
-    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+    const response = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
     const payload = await response.json();
     let structure;
     if (kind === 'ssb') {
