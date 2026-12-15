@@ -118,18 +118,20 @@ async function rawProbe(name, url) {
   ];
   await rawProbe('OECD single-country CPI control query',
     'https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/USA.M.N.CPI.PA._T.N.GY?startPeriod=2021-01&dimensionAtObservation=AllDimensions&format=csvfile');
-  await inspectMetadata('Eurostat HICP dataset structure',
-    'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&lang=en&geo=EA20', 'eurostat');
-  for (const [code, name] of [['une_rt_m','unemployment'],['namq_10_gdp','GDP'],['irt_lt_mcby_m','10Y yields']]) {
-    await inspectMetadata('Eurostat ' + name + ' unfiltered geography metadata',
-      'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + code + '?format=JSON&lang=en', 'eurostat');
-  }
-  await inspectMetadata('Statistics Norway CPI metadata dimensions',
-    'https://data.ssb.no/api/pxwebapi/v2/tables/14700/metadata?lang=en', 'ssb');
-  let available = 0;
-  for (const [name, action] of checks) {
-    if (await probe(name, action)) available++;
-  }
+  const metadataChecks = [
+    inspectMetadata('Eurostat HICP dataset structure',
+      'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&lang=en&geo=EA20', 'eurostat'),
+    ...[['une_rt_m','unemployment'],['namq_10_gdp','GDP'],['irt_lt_mcby_m','10Y yields']].map(([code, name]) =>
+      inspectMetadata('Eurostat ' + name + ' unfiltered geography metadata',
+        'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + code + '?format=JSON&lang=en', 'eurostat')),
+    inspectMetadata('Statistics Norway CPI metadata dimensions',
+      'https://data.ssb.no/api/pxwebapi/v2/tables/14700/metadata?lang=en', 'ssb')
+  ];
+  await Promise.all(metadataChecks);
+  // Provider checks are independent; run concurrently to keep CI duration
+  // bounded by the slowest adapter rather than the sum of all four adapters.
+  const results = await Promise.all(checks.map(([name, action]) => probe(name, action)));
+  const available = results.filter(Boolean).length;
   process.stdout.write(JSON.stringify({
     summary: 'Live source connectivity probe complete',
     feedsWithObservations: available,
