@@ -52,17 +52,16 @@ async function inspectMetadata(name, url, kind) {
         }))
       };
     } else {
+      const geo = payload.dimension && payload.dimension.geo && payload.dimension.geo.category || {};
+      const geoIndex = geo.index || {};
+      const geoCodes = Array.isArray(geoIndex) ? geoIndex : Object.keys(geoIndex).sort((a,b) => Number(geoIndex[a])-Number(geoIndex[b]));
       structure = {
-        keys: Object.keys(payload || {}),
-        id: payload.id,
+        keys: Object.keys(payload || {}), id: payload.id,
+        size: payload.size,
         dimensionIds: Object.keys(payload.dimension || {}),
-        dimensions: Object.fromEntries(Object.entries(payload.dimension || {}).map(([id, dimension]) => {
-          const category = dimension && dimension.category || {};
-          return [id, {
-            codes: Object.keys(category.index || category.label || {}).slice(0, 30),
-            labels: category.label || {}
-          }];
-        }))
+        geoCount: geoCodes.length,
+        geoCodes: geoCodes.slice(0, 100),
+        geoLabels: Object.fromEntries(geoCodes.slice(0, 100).map(code => [code, (geo.label || {})[code] || '']))
       };
     }
     process.stdout.write(JSON.stringify({
@@ -109,6 +108,10 @@ async function rawProbe(name, url) {
     'https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0/USA.M.N.CPI.PA._T.N.GY?startPeriod=2021-01&dimensionAtObservation=AllDimensions&format=csvfile');
   await inspectMetadata('Eurostat HICP dataset structure',
     'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?format=JSON&lang=en&geo=EA20', 'eurostat');
+  for (const [code, name] of [['une_rt_m','unemployment'],['namq_10_gdp','GDP'],['irt_lt_mcby_m','10Y yields']]) {
+    await inspectMetadata('Eurostat ' + name + ' unfiltered geography metadata',
+      'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + code + '?format=JSON&lang=en', 'eurostat');
+  }
   await inspectMetadata('Statistics Norway CPI metadata dimensions',
     'https://data.ssb.no/api/pxwebapi/v2/tables/14700/metadata?lang=en', 'ssb');
   let available = 0;
