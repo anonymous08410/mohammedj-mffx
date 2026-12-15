@@ -36,12 +36,12 @@ function makeEurostatJsonStat(datasetCode, geoCode) {
     },
     une_rt_m: {
       ids:['freq','age','s_adj','unit','sex','geo','time'],
-      codes:{freq:['M'],age:['TOTAL'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA20'],time:['2026M09','2026M10']},
+      codes:{freq:['M'],age:['TOTAL'],s_adj:['SA'],unit:['PC_ACT'],sex:['T'],geo:['EA'],time:['2026M09','2026M10']},
       values:[6.4,6.3]
     },
     namq_10_gdp: {
       ids:['freq','unit','na_item','s_adj','geo','time'],
-      codes:{freq:['Q'],unit:['CLV_PCH_SM'],na_item:['B1GQ'],s_adj:['SCA'],geo:['EA21'],time:['2026Q2','2026Q3']},
+      codes:{freq:['Q'],unit:['CLV_PCH_SM'],na_item:['B1GQ'],s_adj:['SCA'],geo:['NO'],time:['2026Q2','2026Q3']},
       values:[1.2,1.3]
     },
     irt_lt_mcby_m: {
