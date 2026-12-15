@@ -91,7 +91,7 @@ async function inspectMetadata(name, url, kind) {
 async function rawProbe(name, url) {
   const started = Date.now();
   try {
-    const response = await fetch(url, {
+    const response = await fetchWithTimeout(url, {
       headers: { Accept: 'text/csv, application/json;q=0.9, */*;q=0.8' }
     });
     const body = (await response.text()).slice(0, 1200);
