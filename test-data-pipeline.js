@@ -479,10 +479,9 @@ async function main() {
   const partial = await refreshLiveData(data);
   assert.equal(partial.status, 'partial');
   assert.equal(partial.coreFeedsOk, 4);
-  // Eurostat is an independent fallback for the U.S. GDP series when OECD is down.
-  assert.equal(data.indicatorMeta.USD.gdp_growth.status, 'live');
-  assert.equal(data.indicatorMeta.USD.gdp_growth.period, '2026-Q3');
-  assert.match(data.indicatorMeta.USD.gdp_growth.source, /Eurostat quarterly real GDP/);
+  // The verified Eurostat GDP dataset does not publish U.S. observations;
+  // do not present an unsupported geography as a live fallback.
+  assert.equal(data.indicatorMeta.USD.gdp_growth.status, 'stale');
   // Japan is not in this Eurostat GDP fallback map and must retain its stale marker.
   assert.equal(data.indicatorMeta.JPY.gdp_growth.status, 'stale');
 
