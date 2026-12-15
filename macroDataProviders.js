@@ -708,7 +708,7 @@ async function fetchOecdUnemployment() {
   // comparability notes and must not be confused with the U.S. CPS series.
   const geoWarnings = await applyEurostatFallbacks(result, 'une_rt_m',
     {freq:'M',age:'TOTAL',s_adj:'SA',unit:'PC_ACT',sex:'T'},
-    {EUR:'EA20',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
+    {EUR:'EA21',USD:'US',JPY:'JP',GBP:'UK',CHF:'CH',SEK:'SE',NOK:'NO'}, {
       maxAgeDays:120,frequency:'Monthly',
       source:'Eurostat monthly seasonally adjusted unemployment rate',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/une_rt_m/default/table?lang=en',
@@ -756,7 +756,7 @@ async function fetchOecdGdp() {
 
   const geoWarnings = await applyEurostatFallbacks(result, 'namq_10_gdp',
     {freq:'Q',unit:'CLV_PCH_SM',na_item:'B1GQ',s_adj:'SCA'},
-    {EUR:'EA20',USD:'US',GBP:'UK',CAD:'CA',CHF:'CH',SEK:'SE'}, {
+    {EUR:'EA21',NOK:'NO',CHF:'CH',SEK:'SE'}, {
       maxAgeDays:210,frequency:'Quarterly',
       source:'Eurostat quarterly real GDP growth',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/namq_10_gdp/default/table?lang=en',
@@ -809,7 +809,7 @@ async function fetchOecdLongTermYields() {
   // for the euro area, Sweden and the United Kingdom (not all G10 economies).
   const geoWarnings = await applyEurostatFallbacks(result, 'irt_lt_mcby_m',
     {freq:'M',int_rt:'MCBY'},
-    {EUR:'EA20',GBP:'UK',SEK:'SE'}, {
+    {EUR:'EA',GBP:'UK',SEK:'SE'}, {
       maxAgeDays:120,frequency:'Monthly average',
       source:'Eurostat EMU convergence criterion, long-term government bond yield',
       sourceUrl:'https://ec.europa.eu/eurostat/databrowser/view/irt_lt_mcby_m/default/table?lang=en',
