@@ -1,218 +1,345 @@
-// dataFetcher.js
-//
-// Replaces the static numbers in server.js's `data` object with live values,
-// refreshed on a schedule. Mutates the `data` object in place so server.js
-// doesn't need to change how it serves /api/dashboard.
-//
-// Sources:
-//   - FRED (api.stlouisfed.org)     -> CPI YoY + unemployment, per G10 currency
-//   - Frankfurter (frankfurter.app) -> FX pair rates (no key needed)
-//   - Twelve Data (twelvedata.com)  -> Gold, Silver, Oil, Copper, Nat Gas
-//
-// Deliberately NOT automated: central bank policy rates (data.centralBanks).
-// They only change around ~8 meetings/year per bank and FRED doesn't have a
-// single reliable, consistently-named series for every G10 central bank's
-// current policy rate. Safer to keep updating data.centralBanks by hand after
-// each meeting than to silently trust a shaky auto-feed on something this
-// important to a trade thesis.
+'use strict';
 
+// Scheduled G10 refresh. Observation period and retrieval time are stored
+// separately. Placeholder values are never promoted to LIVE by a successful run.
+
+const providers = require('./macroDataProviders');
+const extendedProviders = require('./extendedDataProviders');
+const G10 = providers.G10;
+const ensureCurrency = providers.ensureCurrency;
+const setMeta = providers.setMeta;
 const fs = require('fs');
 const path = require('path');
 
-const FRED_API_KEY = process.env.FRED_API_KEY;
-const TWELVEDATA_API_KEY = process.env.TWELVEDATA_API_KEY;
+const SNAPSHOT_DIR = process.env.DATA_SNAPSHOT_DIR || path.join(__dirname, 'data-snapshots');
 
-if (!FRED_API_KEY) console.warn('[dataFetcher] FRED_API_KEY not set — CPI/unemployment will not refresh.');
-if (!TWELVEDATA_API_KEY) console.warn('[dataFetcher] TWELVEDATA_API_KEY not set — commodities will not refresh.');
-
-const FRED_BASE = 'https://api.stlouisfed.org/fred/series/observations';
-
-// OECD country codes behind FRED's CPALTT01{CC}M659N (CPI YoY) and
-// LRHUTTTT{CC}M156S (harmonized unemployment rate) series.
-// EUR uses Germany (DEU) as a proxy — FRED's true euro-area HICP series has a
-// different ID (CP0000EZ19M086NEST) if you'd rather switch to that later.
-const CURRENCY_TO_OECD = {
-  USD: 'US', EUR: 'DE', GBP: 'GB', JPY: 'JP', CAD: 'CA',
-  AUD: 'AU', NZD: 'NZ', CHF: 'CH', SEK: 'SE', NOK: 'NO'
-};
-
-const COMMODITY_SYMBOLS = {
-  gold: 'XAU/USD'
-  // silver, platinum, palladium, oil (WTI/Brent), nat gas, copper, wheat, corn
-  // all 404 on the free Twelve Data plan — only gold is included in the free
-  // tier's commodity access. Add them back here if the plan is ever upgraded.
-};
-
-const SNAPSHOT_DIR = path.join(__dirname, 'data-snapshots');
-if (!fs.existsSync(SNAPSHOT_DIR)) fs.mkdirSync(SNAPSHOT_DIR);
-
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-// Records when a field was last successfully refreshed from a live source, so
-// the page can tell real readings apart from placeholder numbers.
-function markLive(data, key) {
+function ensureIntegrityModel(data, asOfDate) {
+  data.indicatorMeta = data.indicatorMeta || {};
   data.liveFields = data.liveFields || {};
-  data.liveFields[key] = new Date().toISOString();
-}
-
-async function fetchFredLatest(seriesId) {
-  if (!FRED_API_KEY) return { value: null, error: 'FRED_API_KEY not set' };
-  const url = `${FRED_BASE}?series_id=${seriesId}&api_key=${FRED_API_KEY}&file_type=json&sort_order=desc&limit=1`;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) {
-      // FRED puts the real reason in the response body even on 4xx — surface it
-      const bodyText = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}${bodyText ? ' — ' + bodyText.slice(0, 200) : ''}`);
+  const defaults = {
+    policy_rate: 'Official G10 central-bank policy decision has not supplied a verified observation yet.',
+    cpi_yoy: 'OECD CPI feed has not supplied a verified observation yet.',
+    unemployment: 'OECD unemployment feed has not supplied a verified observation yet.',
+    gdp_growth: 'OECD GDP feed has not supplied a verified observation yet.',
+    core_inflation: 'Not connected to a verified automatic source; seeded value is not live.',
+    ppi_yoy: 'Not connected to a verified automatic source; seeded value is not live.',
+    wage_growth: 'Not connected to a verified automatic source; seeded value is not live.',
+    participation_rate: 'Not connected to a verified automatic source; seeded value is not live.',
+    manufacturing_pmi: 'PMI requires a licensed/verified provider; seeded value is not live.',
+    services_pmi: 'PMI requires a licensed/verified provider; seeded value is not live.',
+    yield_2y: 'Two-year government yield feed is not connected; seeded value is not live.',
+    yield_10y: 'OECD monthly nominal ten-year government yield.',
+    real_yield_10y: 'Real ten-year government yield feed is not connected; seeded value is not live.',
+    cot: 'CFTC positioning feed is not connected; seeded value is not live.'
+  };
+  for (const [ccy, config] of Object.entries(G10)) {
+    const country = ensureCurrency(data, ccy);
+    data.indicatorMeta[ccy] = data.indicatorMeta[ccy] || {};
+    for (const [key, reason] of Object.entries(defaults)) {
+      if (!data.indicatorMeta[ccy][key]) {
+        data.indicatorMeta[ccy][key] = {
+          status: 'unverified', reason, source: null, sourceUrl: null,
+          period: null, retrievedAt: null
+        };
+      }
     }
-    const json = await res.json();
-    const obs = json.observations && json.observations[0];
-    if (!obs || obs.value === '.') return { value: null, error: 'No observation data returned' };
-    return { value: parseFloat(obs.value), error: null };
-  } catch (err) {
-    console.error(`[dataFetcher] FRED ${seriesId} failed:`, err.message);
-    return { value: null, error: err.message };
+    country.macroData = country.macroData || {};
+    if (country.rate === undefined) country.rate = null;
+    if (country.inflation === undefined) country.inflation = null;
+  }
+
+  // Install the date-stamped official benchmarks before the HTTP server starts
+  // accepting requests. This prevents seeded policy values from being exposed
+  // during the asynchronous BIS/history refresh.
+  const officialPolicyReadings = providers.applyOfficialPolicyRateBenchmarks(data, asOfDate);
+  for (const [code, reading] of Object.entries(officialPolicyReadings)) {
+    updateCentralBankArray(data, code, reading.value, data.indicatorMeta[code].policy_rate);
   }
 }
 
-async function fetchFrankfurterRates(base = 'USD') {
-  try {
-    const res = await fetch(`https://api.frankfurter.app/latest?from=${base}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    return { value: json.rates || null, error: json.rates ? null : 'No rates in response' };
-  } catch (err) {
-    console.error('[dataFetcher] Frankfurter fetch failed:', err.message);
-    return { value: null, error: err.message };
-  }
+function recordFailure(data, ccy, key, error) {
+  const meta = data.indicatorMeta[ccy][key] || {};
+  data.indicatorMeta[ccy][key] = Object.assign({}, meta, {
+    status: meta.retrievedAt ? 'stale' : 'error',
+    lastError: String(error && error.message ? error.message : error).slice(0, 500)
+  });
 }
 
-async function fetchTwelveDataPrice(symbol) {
-  if (!TWELVEDATA_API_KEY) return { value: null, error: 'TWELVEDATA_API_KEY not set' };
-  try {
-    const res = await fetch(`https://api.twelvedata.com/price?symbol=${encodeURIComponent(symbol)}&apikey=${TWELVEDATA_API_KEY}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const json = await res.json();
-    if (json.status === 'error' || !json.price) {
-      const msg = json.message || 'no price in response';
-      console.error(`[dataFetcher] TwelveData ${symbol}:`, msg);
-      return { value: null, error: msg };
-    }
-    return { value: parseFloat(json.price), error: null };
-  } catch (err) {
-    console.error(`[dataFetcher] TwelveData ${symbol} failed:`, err.message);
-    return { value: null, error: err.message };
+function updateCentralBankArray(data, ccy, value, meta) {
+  if (!Array.isArray(data.centralBanks)) data.centralBanks = [];
+  const aliases = { USD: ['US', 'USD'], EUR: ['EUR', 'EU', 'XM'], GBP: ['GBP', 'GB'],
+    JPY: ['JPY', 'JP'], CAD: ['CAD', 'CA'], AUD: ['AUD', 'AU'], NZD: ['NZD', 'NZ'],
+    CHF: ['CHF', 'CH'], SEK: ['SEK', 'SE'], NOK: ['NOK', 'NO'] };
+  let row = data.centralBanks.find(item => aliases[ccy].includes(String(item.currency || item.country || '').toUpperCase()));
+  const bankNames = { USD: 'Federal Reserve', EUR: 'European Central Bank', GBP: 'Bank of England',
+    JPY: 'Bank of Japan', CAD: 'Bank of Canada', AUD: 'Reserve Bank of Australia',
+    NZD: 'Reserve Bank of New Zealand', CHF: 'Swiss National Bank',
+    SEK: 'Sveriges Riksbank', NOK: 'Norges Bank' };
+  if (!row) {
+    row = { country: ccy, currency: ccy, bank: bankNames[ccy] };
+    data.centralBanks.push(row);
   }
+  Object.assign(row, {
+    country: ccy, currency: ccy, bank: bankNames[ccy],
+    rate: value, source: meta.source, sourceUrl: meta.sourceUrl,
+    observationDate: meta.period, lastVerifiedAt: meta.retrievedAt,
+    rateDefinition: meta.definition || meta.note || null
+  });
 }
+
+async function fetchFrankfurterRates(base) {
+  const response = await fetch('https://api.frankfurter.app/latest?from=' + encodeURIComponent(base || 'USD'));
+  if (!response.ok) throw new Error('Frankfurter HTTP ' + response.status);
+  const json = await response.json();
+  if (!json.rates || !json.date) throw new Error('Frankfurter response missing rates/date');
+  return {
+    base: base || 'USD', rates: json.rates, period: json.date,
+    retrievedAt: new Date().toISOString(),
+    source: 'Frankfurter API (ECB reference exchange rates)',
+    sourceUrl: 'https://www.frankfurter.app/docs/'
+  };
+}
+
 
 function saveDailySnapshot(data) {
-  const today = new Date().toISOString().slice(0, 10);
-  const file = path.join(SNAPSHOT_DIR, `${today}.json`);
-  if (fs.existsSync(file)) return; // already have today's snapshot
-
-  const snapshot = {};
-  for (const [ccy, d] of Object.entries(data.g10Data || {})) {
-    snapshot[ccy] = {
-      rate: d.rate,
-      cpi_yoy: d.macroData ? d.macroData.cpi_yoy : undefined,
-      unemployment: d.macroData ? d.macroData.unemployment : undefined,
-      gdpGrowth: d.macroData ? d.macroData.gdpGrowth : undefined
-    };
-  }
   try {
-    fs.writeFileSync(file, JSON.stringify({ date: today, snapshot }, null, 2));
-    console.log(`[dataFetcher] Saved daily snapshot: ${file}`);
-  } catch (err) {
-    console.error('[dataFetcher] Failed to write daily snapshot:', err.message);
+    if (!fs.existsSync(SNAPSHOT_DIR)) fs.mkdirSync(SNAPSHOT_DIR, { recursive: true });
+    const today = new Date().toISOString().slice(0, 10);
+    const file = path.join(SNAPSHOT_DIR, today + '.json');
+    if (fs.existsSync(file)) return;
+    const snapshot = { date: today, indicators: {} };
+    for (const [ccy, country] of Object.entries(data.g10Data || {})) {
+      snapshot.indicators[ccy] = {
+        policyRate: country.rate,
+        headlineCpiYoy: country.macroData && country.macroData.cpi_yoy,
+        unemployment: country.macroData && country.macroData.unemployment,
+        gdpGrowth: country.macroData && country.macroData.gdpGrowth,
+        metadata: data.indicatorMeta && data.indicatorMeta[ccy]
+      };
+    }
+    fs.writeFileSync(file, JSON.stringify(snapshot, null, 2));
+  } catch (error) {
+    console.error('[dataFetcher] Snapshot write failed:', error.message);
   }
 }
 
 async function refreshLiveData(data) {
   const startedAt = new Date().toISOString();
-  console.log('[dataFetcher] Refresh starting:', startedAt);
-  let ok = 0, failed = 0;
+  ensureIntegrityModel(data);
+  const feedResults = {};
   const failures = [];
+  let updatedIndicators = 0;
 
-  // --- CPI + unemployment per G10 currency (FRED) ---
-  // Australia and NZ report CPI quarterly, not monthly — everyone else uses
-  // the monthly series (M659N); these two need the quarterly one (Q659N).
-  const QUARTERLY_CPI_COUNTRIES = new Set(['AU', 'NZ', 'JP']);
-
-  for (const [ccy, oecdCode] of Object.entries(CURRENCY_TO_OECD)) {
-    if (!data.g10Data[ccy]) continue;
-
-    const cpiFreq = QUARTERLY_CPI_COUNTRIES.has(oecdCode) ? 'Q' : 'M';
-    const cpi = await fetchFredLatest(`CPALTT01${oecdCode}${cpiFreq}659N`);
-    if (cpi.value !== null) {
-      data.g10Data[ccy].inflation = cpi.value;
-      data.g10Data[ccy].macroData.cpi_yoy = cpi.value;
-      markLive(data, `${ccy}.inflation`);
-      ok++;
-    } else {
-      failed++; failures.push(`${ccy} CPI: ${cpi.error}`);
+  const coreRefreshIntervalMs = 24 * 60 * 60 * 1000; // official daily/monthly/quarterly macro feeds are checked once per day
+  data.coreFeedLastAttempt = data.coreFeedLastAttempt || {};
+  async function runFeed(name, action) {
+    const previous = data.liveDataHealth && data.liveDataHealth.feeds && data.liveDataHealth.feeds[name];
+    const lastAttempt = Date.parse(data.coreFeedLastAttempt[name] || '');
+    if (previous && Number.isFinite(lastAttempt) && Date.now() - lastAttempt < coreRefreshIntervalMs) {
+      feedResults[name] = Object.assign({}, previous, {
+        cached: true, lastAttempt: data.coreFeedLastAttempt[name]
+      });
+      return null;
     }
-
-    const unemployment = await fetchFredLatest(`LRHUTTTT${oecdCode}Q156S`);
-    if (unemployment.value !== null) {
-      data.g10Data[ccy].macroData.unemployment = unemployment.value;
-      markLive(data, `${ccy}.unemployment`);
-      ok++;
-    } else {
-      failed++; failures.push(`${ccy} unemployment: ${unemployment.error}`);
-    }
-  }
-
-  // US GDP growth — kept US-only for now; other countries' FRED growth series
-  // aren't consistent enough in naming to trust without individually verifying each one.
-  const usGdp = await fetchFredLatest('A191RL1Q225SBEA');
-  if (usGdp.value !== null) {
-    data.g10Data.USD.macroData.gdpGrowth = usGdp.value;
-    markLive(data, 'USD.gdpGrowth');
-    ok++;
-  } else {
-    failed++; failures.push(`USD GDP growth: ${usGdp.error}`);
-  }
-
-  // --- FX rates (Frankfurter, no key) ---
-  const fxRates = await fetchFrankfurterRates('USD');
-  if (fxRates.value) {
-    data.fxRates = { base: 'USD', rates: fxRates.value, updated: new Date().toISOString() };
-    ok++;
-  } else {
-    failed++; failures.push(`FX rates: ${fxRates.error}`);
-  }
-
-  // --- Commodities (Twelve Data) ---
-  // Free tier caps at 8 requests/minute, so space calls out instead of firing
-  // them back-to-back — otherwise everything after the first few silently
-  // rate-limits.
-  data.commodities = data.commodities || {};
-  let commodityIndex = 0;
-  for (const [key, symbol] of Object.entries(COMMODITY_SYMBOLS)) {
-    if (commodityIndex > 0) await sleep(8000); // stay under 8 req/min
-    commodityIndex++;
-
-    const price = await fetchTwelveDataPrice(symbol);
-    if (price.value !== null) {
-      data.commodities[key] = { price: price.value, symbol, updated: new Date().toISOString() };
-      ok++;
-    } else {
-      failed++; failures.push(`${key}: ${price.error}`);
+    data.coreFeedLastAttempt[name] = new Date().toISOString();
+    const before = process.memoryUsage();
+    console.log('[dataFetcher] ' + name + ' start; heap=' +
+      Math.round(before.heapUsed / 1024 / 1024) + 'MB, rss=' +
+      Math.round(before.rss / 1024 / 1024) + 'MB.');
+    try {
+      feedResults[name] = Object.assign({ status: 'ok' }, await action());
+      return feedResults[name];
+    } catch (error) {
+      feedResults[name] = { status: 'error', error: String(error.message || error).slice(0, 500) };
+      failures.push(name + ': ' + feedResults[name].error);
+      console.error('[dataFetcher] ' + name + ' failed:', feedResults[name].error);
+      return null;
+    } finally {
+      const after = process.memoryUsage();
+      console.log('[dataFetcher] ' + name + ' end; heap=' +
+        Math.round(after.heapUsed / 1024 / 1024) + 'MB, rss=' +
+        Math.round(after.rss / 1024 / 1024) + 'MB.');
     }
   }
 
+  // Run large provider downloads one at a time to avoid simultaneous CSV/JSON
+  // payloads exhausting the small Render instance's Node heap.
+  const policy = await runFeed('Official G10 policy rates', async () => { const rows = await providers.fetchBISPolicyRates(); if (!Object.keys(rows).length) throw new Error('BIS returned no matching G10 policy-rate observations'); return rows; });
+  const cpi = await runFeed('OECD headline CPI', async () => { const rows = await providers.fetchOecdCpi(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 CPI observations'); return rows; });
+  const unemployment = await runFeed('OECD unemployment', async () => { const rows = await providers.fetchOecdUnemployment(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 unemployment observations'); return rows; });
+  const gdp = await runFeed('OECD real GDP', async () => { const rows = await providers.fetchOecdGdp(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 GDP observations'); return rows; });
+  const yields10y = await runFeed('OECD 10Y government yields', async () => { const rows = await providers.fetchOecdLongTermYields(); if (!Object.keys(rows).length) throw new Error('OECD returned no matching G10 10Y yield observations'); return rows; });
+  const fx = await runFeed('Frankfurter FX reference rates', () => fetchFrankfurterRates('USD'));
+
+  if (policy) {
+    for (const [ccy, reading] of Object.entries(policy)) {
+      if (!G10[ccy]) continue;
+      ensureCurrency(data, ccy).rate = reading.value;
+      // Preserve benchmark range, decision dates, next review date and
+      // source provenance so UI and differential logic use the same metadata.
+      setMeta(data, ccy, 'policy_rate', Object.assign({}, reading, {
+        definition: reading.note || reading.definition
+      }));
+      updateCentralBankArray(data, ccy, reading.value, data.indicatorMeta[ccy].policy_rate);
+      updatedIndicators++;
+    }
+  }
+  if (cpi) {
+    for (const [ccy, reading] of Object.entries(cpi)) {
+      if (!G10[ccy]) continue;
+      const country = ensureCurrency(data, ccy);
+      country.inflation = reading.value;
+      country.macroData.cpi_yoy = reading.value;
+      setMeta(data, ccy, 'cpi_yoy', reading);
+      updatedIndicators++;
+    }
+  }
+  if (unemployment) {
+    for (const [ccy, reading] of Object.entries(unemployment)) {
+      if (!G10[ccy]) continue;
+      ensureCurrency(data, ccy).macroData.unemployment = reading.value;
+      setMeta(data, ccy, 'unemployment', reading);
+      updatedIndicators++;
+    }
+  }
+  if (gdp) {
+    for (const [ccy, reading] of Object.entries(gdp)) {
+      if (!G10[ccy]) continue;
+      ensureCurrency(data, ccy).macroData.gdpGrowth = reading.value;
+      setMeta(data, ccy, 'gdp_growth', reading);
+      updatedIndicators++;
+    }
+  }
+  if (yields10y) {
+    for (const [ccy, reading] of Object.entries(yields10y)) {
+      if (!G10[ccy]) continue;
+      const country = ensureCurrency(data, ccy);
+      country.yieldCurve = country.yieldCurve || {};
+      country.yieldCurve['10Y'] = reading.value;
+      setMeta(data, ccy, 'yield_10y', reading);
+      updatedIndicators++;
+    }
+  }
+  for (const [feedName, rows] of [
+    ['Official G10 policy rates', policy],
+    ['OECD headline CPI', cpi],
+    ['OECD unemployment', unemployment],
+    ['OECD real GDP', gdp],
+    ['OECD 10Y government yields', yields10y]
+  ]) {
+    if (rows) feedResults[feedName].countriesUpdated = Object.keys(rows).filter(ccy => G10[ccy]).length;
+  }
+
+  // Re-evaluate policy freshness on every refresh cycle, even when the
+  // daily provider result is cached. A scheduled decision date makes the
+  // previous official rate STALE until a new decision is reviewed and coded.
+  const stalePolicyCurrencies = [];
+  for (const code of Object.keys(G10)) {
+    const meta = data.indicatorMeta && data.indicatorMeta[code] && data.indicatorMeta[code].policy_rate;
+    if (!meta || !meta.decisionDate) continue;
+    meta.status = providers.getPolicyRateStatus(meta);
+    if (meta.status !== 'live') stalePolicyCurrencies.push(code);
+  }
+  if (stalePolicyCurrencies.length && feedResults['Official G10 policy rates']) {
+    feedResults['Official G10 policy rates'].status = 'partial';
+    feedResults['Official G10 policy rates'].staleCurrencies = stalePolicyCurrencies;
+    feedResults['Official G10 policy rates'].reason =
+      'A scheduled central-bank decision date has passed; last-confirmed rates remain visible but are excluded from current differentials.';
+  }
+
+  if (fx) {
+    data.fxRates = fx;
+    updatedIndicators++;
+  }
+
+  // All Twelve Data quotes, including XAU/USD, are handled by the extended market feed.
+
+
+  const freshnessChecks = [
+    ['Official G10 policy rates', 'policy_rate', policy],
+    ['OECD headline CPI', 'cpi_yoy', cpi],
+    ['OECD unemployment', 'unemployment', unemployment],
+    ['OECD real GDP', 'gdp_growth', gdp],
+    ['OECD 10Y government yields', 'yield_10y', yields10y]
+  ];
+  for (const [feedName, indicatorKey, rows] of freshnessChecks) {
+    const feed = feedResults[feedName];
+    if (feed && feed.cached) continue;
+    for (const ccy of Object.keys(G10)) {
+      if (!rows || !Object.prototype.hasOwnProperty.call(rows, ccy)) {
+        const reason = feed && feed.error
+          ? feed.error
+          : 'No dated observation was returned for ' + ccy + ' by ' + feedName;
+        recordFailure(data, ccy, indicatorKey, reason);
+      }
+    }
+  }
+
+  const coreFeeds = ['Official G10 policy rates', 'OECD headline CPI', 'OECD unemployment', 'OECD real GDP', 'OECD 10Y government yields'];
+  const coverage = {};
+  for (const name of coreFeeds) {
+    const count = feedResults[name]?.countriesUpdated || 0;
+    coverage[name] = { countriesUpdated: count, countriesExpected: 10 };
+    if (feedResults[name]?.status === 'ok' && count < 10) feedResults[name].status = 'partial';
+  }
+  const coreOk = coreFeeds.filter(name =>
+    feedResults[name]?.status === 'ok' && (feedResults[name]?.countriesUpdated || 0) === 10
+  ).length;
+  const anyCoverage = coreFeeds.some(name => (feedResults[name]?.countriesUpdated || 0) > 0);
   data.lastLiveUpdate = new Date().toISOString();
-  data.liveDataHealth = { ok, failed, failures, lastRun: data.lastLiveUpdate };
-
+  data.liveDataHealth = {
+    status: coreOk === coreFeeds.length ? 'healthy' : (anyCoverage ? 'partial' : 'degraded'),
+    updatedIndicators: updatedIndicators,
+    coreFeedsOk: coreOk,
+    coreFeedsTotal: coreFeeds.length,
+    countryCoverage: coverage,
+    failures: failures,
+    feeds: feedResults,
+    lastRunStarted: startedAt,
+    lastRun: data.lastLiveUpdate,
+    note: 'LIVE means a dated observation was retrieved. Other seeded dashboard fields remain UNVERIFIED until a separate licensed or official feed is configured.'
+  };
+  // Extended feeds are isolated: a missing optional credential or an outage
+  // must not invalidate the verified core observations above.
+  try {
+    await extendedProviders.refreshExtendedData(data);
+  } catch (error) {
+    data.extendedDataHealth = { status: 'error', lastRun: new Date().toISOString(),
+      failures: [String(error.message || error)] };
+  }
   saveDailySnapshot(data);
-  console.log(`[dataFetcher] Refresh complete: ${ok} ok, ${failed} failed.`, failed ? `Failed: ${failures.join(', ')}` : '');
+  console.log('[dataFetcher] Refresh ' + data.liveDataHealth.status + ': ' +
+    updatedIndicators + ' core indicators updated; ' + failures.length + ' core feed errors.');
+  return data.liveDataHealth;
 }
 
-function startLiveDataRefresh(data, intervalMinutes = 30) {
-  refreshLiveData(data); // run once immediately on boot
-  setInterval(() => refreshLiveData(data), intervalMinutes * 60 * 1000);
+function startLiveDataRefresh(data, intervalMinutes) {
+  ensureIntegrityModel(data);
+  let refreshRunning = false;
+  async function runRefresh(label) {
+    if (refreshRunning) {
+      console.warn('[dataFetcher] ' + label + ' refresh skipped; previous refresh is still running.');
+      return;
+    }
+    refreshRunning = true;
+    const memory = process.memoryUsage();
+    console.log('[dataFetcher] ' + label + ' refresh start; heap=' +
+      Math.round(memory.heapUsed / 1024 / 1024) + 'MB, rss=' +
+      Math.round(memory.rss / 1024 / 1024) + 'MB.');
+    try {
+      await refreshLiveData(data);
+    } catch (error) {
+      console.error('[dataFetcher] ' + label + ' refresh failed:', error.message);
+    } finally {
+      refreshRunning = false;
+      const after = process.memoryUsage();
+      console.log('[dataFetcher] ' + label + ' refresh end; heap=' +
+        Math.round(after.heapUsed / 1024 / 1024) + 'MB, rss=' +
+        Math.round(after.rss / 1024 / 1024) + 'MB.');
+    }
+  }
+  runRefresh('Initial');
+  setInterval(() => runRefresh('Scheduled'), (intervalMinutes || 15) * 60 * 1000);
 }
 
-module.exports = { startLiveDataRefresh, refreshLiveData };
+module.exports = { startLiveDataRefresh, refreshLiveData, ensureIntegrityModel };

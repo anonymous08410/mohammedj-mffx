@@ -1,317 +1,112 @@
-# Macro Fundamentals Dashboard - Setup & Deployment Guide
+# Deployment Guide — G10 Macro Intelligence Dashboard
 
-## Overview
-A completely **free**, open-source macro fundamentals platform showing G10 rates, inflation, yields, FX pairs, commodities, economic calendar, and macro news.
+This repository contains a static frontend and a separate Node.js backend. The frontend loads the source-verified data API configured in \`dashboardApp.js\`.
 
-**Tech Stack:**
-- Backend: Node.js + Express + SQLite
-- Frontend: React + Recharts
-- Deployment: Netlify (frontend) + Railway/Render (backend)
-- Data Sources: FRED API, Yahoo Finance, NewsAPI (all free tier)
+## Requirements
 
----
+- Node.js 18 or later.
+- GitHub Pages or another static host for the frontend.
+- Render, Railway, a VPS or another Node host for the API backend.
 
-## LOCAL SETUP
+## 1. Test locally
 
-### Prerequisites
-- Node.js 16+ (https://nodejs.org)
-- npm or yarn
-- Git
-
-### 1. Clone & Install Dependencies
-
-```bash
-# Backend
-cd macro-fundamentals
+\`\`\`bash
 npm install
+npm test
+\`\`\`
 
-# Frontend (in separate terminal or folder)
-cd frontend
-npm install
-```
+The test suite uses mocked provider responses. It validates parsing, G10 coverage, employment-rate/CPS data handling, CFTC Legacy/TFF parsing, indicator provenance and stale-feed behavior. It does not prove that third-party APIs are currently available or that your optional provider keys work.
 
-### 2. Set Environment Variables
+## 2. Configure provider credentials
 
-Create `.env` file in backend root:
+Copy \`.env.example\` to \`.env\` for local development, or add these values as environment variables in your backend host:
 
-```env
-PORT=5000
-FRED_API_KEY=your_fred_key_here
-NEWS_API_KEY=your_newsapi_key_here
-```
+| Variable | Purpose |
+|---|---|
+| \`FRED_API_KEY\` | U.S. PCE, Treasury/TIPS yields and unemployment claims |
+| \`BLS_API_KEY\` | Optional registered BLS v2 access with higher API limits |
+| \`TWELVEDATA_API_KEY\` | FX/asset quotes and on-demand hourly historical reactions |
+| \`FMP_API_KEY\` | Economic calendar |
+| \`FINNHUB_API_KEY\` | Forex news |
+| \`GEMINI_API_KEY\` | Optional statement summaries based on fetched official central-bank text |
+| \`PORT\` | Hosted backend port (usually injected by the host) |
+| \`DATA_SNAPSHOT_DIR\` | Optional persistent folder for daily snapshots |
 
-**Getting Free API Keys:**
+BIS, OECD, Frankfurter and public CFTC data are fetched without private keys. BLS public API v1 works without registration but has lower request limits; a registered BLS v2 key is optional. Provider plan restrictions may limit calendar, news, quotes or intraday-history access.
 
-**FRED API** (US Macro Data):
-1. Go to https://fredaccount.stlouisfed.org/login
-2. Create free account
-3. Get your API key from settings
+Never commit real API keys to GitHub.
 
-**NewsAPI** (News Feed):
-1. Go to https://newsapi.org
-2. Sign up for free tier
-3. Get your API key
+## 3. Start the backend
 
-### 3. Run Backend Locally
-
-```bash
-npm run dev
-```
-
-Backend will run on `http://localhost:5000`
-
-### 4. Run Frontend Locally
-
-```bash
-cd frontend
+\`\`\`bash
 npm start
-```
+\`\`\`
 
-Frontend will run on `http://localhost:3000`
+Check:
 
----
+- \`http://localhost:5000/api/health\`
+- \`http://localhost:5000/api/dashboard\`
 
-## DEPLOYMENT (Free Tiers)
+The initial source refresh runs on startup. Market quotes and news are checked every 15 minutes; FRED and calendar hourly; OECD employment/participation and CFTC positioning every six hours; BLS labour twice daily. Core BIS/OECD macro feeds are polled by the main refresh cycle. Economic-statistics values still change only when their providers publish new observations.
 
-### Option A: Netlify (Frontend) + Railway (Backend)
+## 4. Deploy the backend
 
-#### Step 1: Deploy Backend to Railway
+For Render or a similar Node host:
 
-1. Go to https://railway.app
-2. Sign up with GitHub
-3. Create new project → Deploy from GitHub
-4. Select your repo
-5. Set environment variables:
-   - `FRED_API_KEY`
-   - `NEWS_API_KEY`
-   - `PORT=5000`
-6. Railway will auto-deploy when you push to main
+1. Create a Web Service from this repository.
+2. Use the repository root as the service root.
+3. Set build command to \`npm install\`.
+4. Set start command to \`npm start\`.
+5. Add the selected provider credentials as environment variables.
+6. Deploy, then inspect \`/api/health\` and \`/api/dashboard\`.
 
-**Get your Railway API URL:** After deployment, Railway gives you a public URL like `https://your-app-xxxx.railway.app`
+A successful HTTP response does not mean all optional integrations are configured. The Data Quality workspace lists each feed's status and any errors.
 
-#### Step 2: Deploy Frontend to Netlify
+## 5. Configure the frontend API URL
 
-1. Go to https://netlify.com
-2. Sign in with GitHub
-3. Click "Add new site" → "Import existing project"
-4. Select your GitHub repo
-5. Set build settings:
-   - Build command: `npm run build`
-   - Publish directory: `build` (if using Create React App) or `dist` (if using Vite)
-6. Set environment variables:
-   - `REACT_APP_API_URL=https://your-railway-url.railway.app`
-7. Deploy
+Set \`MACRO_API_BASE\` in the page environment if supported, or update the API base constant in \`dashboardApp.js\` to the deployed backend origin.
 
-**Your site will be live at:** `https://your-app-name.netlify.app`
+For local work, use \`http://localhost:5000\`.
 
----
+## 6. Publish the frontend
 
-### Option B: Docker + Self-Hosted VPS (Advanced)
+1. Open repository **Settings → Pages**.
+2. Select the intended publication branch and folder.
+3. Save and wait for GitHub Pages to publish.
+4. Check the nine-tab terminal and Data Quality workspace.
 
-Create `Dockerfile`:
+Publishing the static frontend does not deploy the backend unless the backend host has its own auto-deploy integration. Do not merge the draft upgrade PR or change the live branch until the branch has been reviewed and provider keys have been configured.
 
-```dockerfile
-FROM node:18-alpine
+## Data coverage and known limits
 
-WORKDIR /app
+| Indicator | Current automated coverage |
+|---|---|
+| Policy rates | BIS main policy rate, all 10 G10 |
+| CPI/HICP | OECD national headline CPI and euro-area HICP |
+| Unemployment | OECD harmonised monthly, 10 G10 |
+| Employment rate / participation | OECD harmonised quarterly series, 10 G10 |
+| U.S. labour | BLS CPS, NFP/payrolls, earnings, weekly hours and JOLTS series; ADP not connected |
+| GDP | OECD real GDP YoY, 10 G10 |
+| Nominal yields | OECD monthly 10Y, 10 G10; U.S. 2Y/10Y/30Y via FRED |
+| Real yields / breakevens | U.S. 5Y/10Y TIPS and breakevens via FRED |
+| PCE / Core PCE | U.S. BEA series via FRED |
+| COT | CFTC TFF plus Legacy, futures-only reports |
+| FX / intermarket quotes | Twelve Data; symbol coverage depends on plan |
+| Calendar | FMP economic releases; account-plan access applies |
+| News | Finnhub forex headlines |
+| Intraday release reaction | On-demand Twelve Data hourly candles; history-plan access applies |
 
-COPY package*.json ./
-RUN npm install
+The G10 2Y yield cells outside the U.S., market-implied policy-rate probabilities, ADP, and many country-specific CPI/PPI/wage/PMI series remain unavailable until a validated feed is configured. These fields are intentionally not populated with sample data.
 
-COPY . .
+Official CPI, labour, GDP and yield observations are published on their own schedules. Polling more frequently does not make them real-time.
 
-EXPOSE 5000
+## Troubleshooting
 
-CMD ["npm", "start"]
-```
+- Inspect \`/api/health\` and the Data Quality workspace.
+- \`LIVE\` means a dated source observation was received.
+- \`STALE\` means a previously verified value was retained after a feed failure.
+- \`UNVERIFIED\` means no validated observation is available for that metric.
+- Check provider credentials and plan permissions if a feed reports \`not_configured\`, \`error\` or \`partial\`.
+- Verify observation/reference periods as well as the retrieval time.
 
-Build and run:
-
-```bash
-docker build -t macro-dashboard .
-docker run -p 5000:5000 \
-  -e FRED_API_KEY=your_key \
-  -e NEWS_API_KEY=your_key \
-  macro-dashboard
-```
-
----
-
-## PROJECT STRUCTURE
-
-```
-macro-fundamentals/
-├── server.js                 # Express API
-├── package.json              # Backend dependencies
-├── scripts/
-│   └── fetchData.js          # Data fetching logic
-├── src/
-│   ├── Dashboard.jsx         # Main dashboard component
-│   ├── Dashboard.css         # Dashboard styling
-│   ├── App.jsx               # App wrapper
-│   └── App.css               # App styles
-├── macro.db                  # SQLite database (auto-created)
-├── .env.example              # Environment template
-└── .gitignore
-```
-
----
-
-## DATA SOURCES (All Free)
-
-| Source | Data | Limit | Notes |
-|--------|------|-------|-------|
-| **FRED** | US macro (CPI, unemployment, rates) | 120 calls/min | No key needed for basic use |
-| **Yahoo Finance** | FX, commodities, yields | Unlimited | Scraped via axios |
-| **NewsAPI** | Macro headlines | 100 req/day | Free tier sufficient for aggregate use |
-| **Trading Economics** | Calendar, forecasts | Scrapable | Free tier; parse manually |
-
-**Data Refresh Rate:** Every 30 minutes (configurable via cron)
-
----
-
-## FEATURES
-
-### Dashboard Tabs
-
-1. **Overview** - Central bank rates, FX pairs, commodities at a glance
-2. **Central Banks** - Policy rates, inflation, real rates for G10
-3. **FX Pairs** - EUR/USD, GBP/USD, USD/JPY, AUD/USD, etc.
-4. **Commodities** - Oil, gold, silver, copper prices
-5. **Economic Calendar** - Scheduled releases, forecasts, actuals
-6. **News Feed** - Macro headlines filtered by keyword
-
-### Charts
-
-- Interactive Recharts (bar, line, pie charts)
-- Real-time data updates every 30 seconds
-- Mobile responsive
-
----
-
-## CUSTOMIZATION
-
-### Add More Countries
-
-Edit `scripts/fetchData.js`:
-
-```javascript
-const rates = [
-  { country: 'Chile', rate: 11.25 },
-  { country: 'Brazil', rate: 13.75 },
-  // Add more
-];
-```
-
-### Change Update Frequency
-
-Edit `server.js` cron schedule:
-
-```javascript
-// Currently: every 30 minutes
-cron.schedule('*/30 * * * *', async () => {
-  // Change to:
-  // '*/15 * * * *' for every 15 minutes
-  // '0 * * * *' for every hour
-});
-```
-
-### Customize Dashboard Layout
-
-Edit `src/Dashboard.css` to change colors, fonts, spacing.
-
----
-
-## TROUBLESHOOTING
-
-### Backend won't connect
-- Check `FRED_API_KEY` and `NEWS_API_KEY` are set
-- Ensure backend is running on port 5000
-- Check CORS is enabled in `server.js`
-
-### Frontend shows "No data"
-- Wait 30 seconds for first data fetch
-- Check browser console for errors
-- Verify backend API URL in `.env`
-
-### Railway deployment fails
-- Push `.env` variables to Railway dashboard
-- Check logs in Railway dashboard
-- Ensure Node version is 16+
-
-### Netlify build fails
-- Clear cache and redeploy
-- Check build logs for errors
-- Verify `REACT_APP_API_URL` env var is set
-
----
-
-## MONITORING & MAINTENANCE
-
-### Monitor Data Freshness
-
-Check `/api/health` endpoint:
-
-```bash
-curl https://your-api.railway.app/api/health
-```
-
-Returns:
-```json
-{ "status": "ok", "timestamp": "2026-06-18T12:00:00Z" }
-```
-
-### Manual Data Refresh
-
-Trigger immediate refresh:
-
-```bash
-curl -X POST https://your-api.railway.app/api/refresh
-```
-
-### Database Backup
-
-SQLite database is stored in `macro.db`. To back up:
-
-```bash
-cp macro.db macro.db.backup
-```
-
----
-
-## SCALING NOTES
-
-- **Bottleneck:** Data fetching (currently free tier APIs)
-- **To optimize:**
-  - Use database caching for historical data
-  - Add GraphQL for flexible queries
-  - Implement Redis for session state
-  - Add user authentication & saved searches
-
----
-
-## LICENSE
-
-Free & open source. Use, modify, distribute as you wish.
-
----
-
-## SUPPORT
-
-Issues? Check:
-1. Backend logs: `npm start`
-2. Frontend console: F12 → Console tab
-3. Railway dashboard logs
-4. API response: `/api/dashboard`
-
----
-
-## NEXT STEPS
-
-1. Deploy backend to Railway
-2. Deploy frontend to Netlify
-3. Test at your live URL
-4. Customize as needed
-5. Share with other macro traders!
-
-Happy analyzing. 🚀
+See [README.md](./README.md) for source definitions and complete feature notes.

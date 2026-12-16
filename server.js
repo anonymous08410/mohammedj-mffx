@@ -987,22 +987,25 @@ const { startLiveDataRefresh } = require('./dataFetcher');
 const { startCentralBankAnalysis } = require('./centralBankAnalysis');
 const indicatorExplainers = require('./indicatorExplainers');
 
-startLiveDataRefresh(data, 30); // live macro/FX/commodities, every 30 min
+startLiveDataRefresh(data, 15); // market data polled every 15 minutes; statistics update at their source release frequency
 startCentralBankAnalysis(data, 24); // central bank statement analysis, once/day
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Content-Type', 'application/json');
+  // Route on pathname only so tracking/query parameters never bypass endpoints.
+  const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = requestUrl.pathname;
 
-  if (req.url === '/api/dashboard') {
+  if (pathname === '/api/dashboard') {
     res.writeHead(200);
     res.end(JSON.stringify(data));
-  } else if (req.url.startsWith('/api/currency/')) {
-    const currency = req.url.split('/')[3].toUpperCase();
+  } else if (pathname.startsWith('/api/currency/')) {
+    const currency = pathname.split('/')[3].toUpperCase();
     res.writeHead(200);
     res.end(JSON.stringify(data.g10Data[currency] || { error: 'Not found' }));
-  } else if (req.url === '/api/compare') {
-    const params = new URL(req.url, 'http://localhost').searchParams;
+  } else if (pathname === '/api/compare') {
+    const params = requestUrl.searchParams;
     const c1 = params.get('c1');
     const c2 = params.get('c2');
     res.writeHead(200);
@@ -1010,47 +1013,263 @@ const server = http.createServer((req, res) => {
       c1: data.g10Data[c1],
       c2: data.g10Data[c2]
     }));
-  } else if (req.url === '/api/health') {
+  } else if (pathname === '/api/health') {
+    const memory = process.memoryUsage();
     res.writeHead(200);
     res.end(JSON.stringify({
       status: 'ok',
+      memory: {
+        rssMB: Math.round(memory.rss / 1024 / 1024),
+        heapUsedMB: Math.round(memory.heapUsed / 1024 / 1024),
+        heapTotalMB: Math.round(memory.heapTotal / 1024 / 1024),
+        externalMB: Math.round(memory.external / 1024 / 1024)
+      },
       lastLiveUpdate: data.lastLiveUpdate || null,
       liveDataHealth: data.liveDataHealth || null,
+      extendedDataHealth: data.extendedDataHealth || null,
       centralBankAnalysisHealth: data.centralBankAnalysisHealth || null
     }));
-  } else if (req.url.startsWith('/api/indicator')) {
-    // /api/indicator?type=cpi_yoy&currency=USD
-    const parsed = new URL(req.url, `http://${req.headers.host}`);
+  } else if (pathname === '/api/calendar') {
+    res.writeHead(200);
+    res.end(JSON.stringify({ events: data.calendarData || [], meta: data.calendarMeta || { status: 'not_configured' } }));
+  } else if (pathname === '/api/news') {
+    res.writeHead(200);
+    res.end(JSON.stringify({ articles: data.newsData || [], meta: data.newsMeta || { status: 'not_configured' } }));
+  } else if (pathname.startsWith('/api/indicator')) {
+    // /api/indicator?type=cpi_yoy&currency=USD&months=12
+    const parsed = requestUrl;
     const type = parsed.searchParams.get('type');
-    const currency = parsed.searchParams.get('currency');
-    const explainer = indicatorExplainers[type];
+    const currency = (parsed.searchParams.get('currency') || 'USD').toUpperCase();
+    const requestedMonths = Number(parsed.searchParams.get('months') || 12);
+    const months = Number.isFinite(requestedMonths) ? Math.max(1, Math.min(240, requestedMonths)) : 12;
+    const explainer = indicatorExplainers[type] || null;
     const ccyData = data.g10Data[currency];
-
-    if (!explainer || !ccyData) {
+    if (!ccyData) {
       res.writeHead(400);
-      res.end(JSON.stringify({ error: 'Unknown indicator type or currency', validTypes: Object.keys(indicatorExplainers) }));
+      res.end(JSON.stringify({ error: 'Unknown currency', validCurrencies: Object.keys(data.g10Data || {}) }));
       return;
     }
 
-    let actual = null;
-    if (type === 'policy_rate') actual = ccyData.rate;
-    else if (type === 'cpi_yoy') actual = ccyData.macroData ? ccyData.macroData.cpi_yoy : null;
-    else if (type === 'gdp_growth') actual = ccyData.macroData ? ccyData.macroData.gdpGrowth : null;
-    else if (type === 'unemployment') actual = ccyData.macroData ? ccyData.macroData.unemployment : null;
-
+    const macro = ccyData.macroData || {};
+    const labour = ccyData.labour || {};
+    const yields = ccyData.yieldCurve || {};
+    const real = ccyData.realYields || {};
+    const paths = {
+      policy_rate: ccyData.rate,
+      cpi_yoy: macro.cpi_yoy,
+      core_inflation: macro.coreInflation,
+      ppi_yoy: macro.ppi_yoy,
+      pce_yoy: macro.pce_yoy,
+      core_pce_yoy: macro.core_pce_yoy,
+      pce_mom: macro.pce_mom,
+      core_pce_mom: macro.core_pce_mom,
+      gdp_growth: macro.gdpGrowth,
+      unemployment: macro.unemployment,
+      us_unemployment_cps: labour.usUnemploymentCps,
+      us_participation_cps: labour.usParticipationCps,
+      us_employment_population_ratio_cps: labour.cpsEmploymentPopulationRatio,
+      wage_growth: macro.wageGrowth,
+      participation_rate: macro.participationRate,
+      employment_rate: labour.employmentRate,
+      employment_change: labour.employmentChange,
+      nonfarm_payroll_employment: labour.nonfarm_payroll_employment,
+      average_hourly_earnings: labour.average_hourly_earnings || macro.averageHourlyEarnings,
+      average_weekly_hours: labour.average_weekly_hours,
+      job_openings: labour.jobOpenings,
+      hires: labour.hires,
+      quits: labour.quits,
+      layoffs: labour.layoffs,
+      initial_claims: labour.initialClaims,
+      continuing_claims: labour.continuingClaims,
+      yield_2y: yields['2Y'],
+      yield_10y: yields['10Y'],
+      yield_30y: yields['30Y'],
+      real_yield_5y: real.rea_5y,
+      real_yield_10y: real.rea_10y,
+      breakeven_5y: real.tips_breakeven_5y,
+      breakeven_10y: real.tips_breakeven_10y
+    };
+    const actual = Object.prototype.hasOwnProperty.call(paths, type) ? paths[type] : null;
+    const meta = data.indicatorMeta && data.indicatorMeta[currency]
+      ? data.indicatorMeta[currency][type] || null : null;
+    const historyAll = data.indicatorHistory && data.indicatorHistory[currency]
+      ? data.indicatorHistory[currency][type] || [] : [];
+    function periodTime(period) {
+      const value = String(period || '');
+      const quarter = value.match(/^(\d{4})-Q([1-4])$/i);
+      if (quarter) return Date.UTC(Number(quarter[1]), (Number(quarter[2]) - 1) * 3, 1);
+      if (/^\d{4}-\d{2}$/.test(value)) return Date.parse(value + '-01T00:00:00Z');
+      const time = Date.parse(value);
+      return Number.isFinite(time) ? time : null;
+    }
+    const cutoff = new Date();
+    cutoff.setUTCMonth(cutoff.getUTCMonth() - months);
+    const history = historyAll.filter(point => {
+      const time = periodTime(point.period);
+      return time == null || time >= cutoff.getTime();
+    });
+    const previous = historyAll.length > 1 ? historyAll[historyAll.length - 2] : null;
+    const eventKeywords = {
+      cpi_yoy: /CPI|consumer price/i, core_inflation: /core CPI|core consumer price/i,
+      pce_yoy: /PCE price index|PCE inflation|personal consumption/i,
+      pce_mom: /PCE price index|PCE inflation|personal consumption/i,
+      core_pce_yoy: /core PCE/i, core_pce_mom: /core PCE/i,
+      unemployment: /unemployment rate/i,
+      employment_change: /non.?farm payroll|employment change/i,
+      wage_growth: /average hourly earnings|wage growth|employment cost/i,
+      policy_rate: /interest rate decision|policy rate|central bank/i,
+      gdp_growth: /GDP|gross domestic product/i,
+      manufacturing_pmi: /manufacturing PMI|manufacturing purchasing managers/i,
+      services_pmi: /services PMI|services purchasing managers/i
+    };
+    function eventTime(event) {
+      if (!event || !event.date) return 0;
+      const raw = String(event.date);
+      return Date.parse((raw.includes('T') || /Z$|[+-]\d\d:\d\d$/.test(raw) ? raw : raw.replace(' ','T') + 'Z')) || 0;
+    }
+    const matchingEvents = (data.calendarData || []).filter(event =>
+      String(event.currency || '').toUpperCase() === currency && eventKeywords[type] &&
+      eventKeywords[type].test(event.event || '')
+    ).sort((a,b) => eventTime(a) - eventTime(b));
+    const nowMs = Date.now();
+    const pastRelease = matchingEvents.filter(event => eventTime(event) <= nowMs && event.actual != null).slice(-1)[0] || null;
+    const nextRelease = matchingEvents.find(event => eventTime(event) > nowMs) || null;
+    function numericReleaseValue(value) {
+      if (value == null || value === '') return null;
+      const number = Number(String(value).replace(/,/g,'').replace(/%$/,'').trim());
+      return Number.isFinite(number) ? number : null;
+    }
     res.writeHead(200);
     res.end(JSON.stringify({
-      currency,
-      type,
-      label: explainer.label,
-      what_is_this: explainer.what_is_this,
-      typical_impact: explainer.typical_impact,
-      actual,
-      lastLiveUpdate: data.lastLiveUpdate || null
+      currency, type, label: explainer ? explainer.label : type.replace(/_/g, ' '),
+      what_is_this: explainer ? explainer.what_is_this : null,
+      why_increase: explainer ? explainer.why_increase : null,
+      why_decrease: explainer ? explainer.why_decrease : null,
+      typical_impact: explainer ? explainer.typical_impact : null,
+      forex_note: explainer ? explainer.forex_note : null,
+      actual: typeof actual === 'number' && Number.isFinite(actual) ? actual : null,
+      previous: previous || null,
+      releaseComparison: pastRelease ? {
+        date: pastRelease.date || null, event: pastRelease.event || null,
+        actual: pastRelease.actual, forecast: pastRelease.forecast,
+        previous: pastRelease.previous, unit: pastRelease.unit || null,
+        source: pastRelease.source || 'Financial Modeling Prep'
+      } : null,
+      nextRelease: nextRelease ? {
+        date: nextRelease.date || null, event: nextRelease.event || null,
+        forecast: nextRelease.forecast, previous: nextRelease.previous,
+        impact: nextRelease.impact || null
+      } : null,
+      forecast: pastRelease ? numericReleaseValue(pastRelease.forecast) : null,
+      releaseActual: pastRelease ? numericReleaseValue(pastRelease.actual) : null,
+      releasePrevious: pastRelease ? pastRelease.previous : null,
+      calendarEvent: pastRelease,
+      metadata: meta,
+      history,
+      historyAvailable: historyAll.length,
+      lastLiveUpdate: data.lastLiveUpdate || null,
+      sourceStatus: meta ? meta.status : 'unverified',
+      usTreasury: currency === 'USD' ? data.usTreasury || {} : null,
+      cot: data.cotData && data.cotData[currency] ? data.cotData[currency] : null
     }));
-  } else if (req.url.startsWith('/api/central-bank')) {
+  } else if (pathname.startsWith('/api/event-reactions')) {
+    const parsed = requestUrl;
+    const type = parsed.searchParams.get('type') || '';
+    const currency = (parsed.searchParams.get('currency') || 'USD').toUpperCase();
+    const key = process.env.TWELVEDATA_API_KEY;
+    if (!key) {
+      res.writeHead(503);
+      res.end(JSON.stringify({status:'not_configured',reason:'TWELVEDATA_API_KEY is required for historical intraday reactions.'}));
+      return;
+    }
+    const patterns = {
+      cpi_yoy:/CPI|consumer price/i, core_inflation:/core CPI|core consumer price/i,
+      pce_yoy:/PCE price index|PCE inflation|personal consumption/i,
+      pce_mom:/PCE price index|PCE inflation|personal consumption/i,
+      core_pce_yoy:/core PCE/i, core_pce_mom:/core PCE/i,
+      unemployment:/unemployment rate/i,
+      employment_change:/non.?farm payroll|employment change/i,
+      wage_growth:/average hourly earnings|wage growth|employment cost/i,
+      policy_rate:/interest rate decision|policy rate|central bank/i,
+      gdp_growth:/GDP|gross domestic product/i
+    };
+    if (!patterns[type]) {
+      res.writeHead(400);
+      res.end(JSON.stringify({error:'Historical reaction matching is not configured for this indicator.'}));
+      return;
+    }
+    const events = (data.calendarData || []).filter(event =>
+      String(event.currency || '').toUpperCase() === currency &&
+      patterns[type].test(event.event || '') && event.actual != null && event.date
+    ).sort((a,b) => String(a.date).localeCompare(String(b.date))).slice(-3);
+    const pairMap = {
+      USD:['EUR/USD','GBP/USD','USD/JPY'],
+      EUR:['EUR/USD','EUR/GBP','EUR/JPY'], GBP:['GBP/USD','EUR/GBP','GBP/JPY'],
+      JPY:['USD/JPY','EUR/JPY','GBP/JPY'], CAD:['USD/CAD','CAD/JPY','USD/CAD'],
+      AUD:['AUD/USD','AUD/JPY','AUD/USD'], NZD:['NZD/USD','AUD/NZD','NZD/JPY'],
+      CHF:['USD/CHF','EUR/CHF','CHF/JPY'], SEK:['USD/SEK','EUR/SEK'],
+      NOK:['USD/NOK','EUR/NOK']
+    };
+    const symbols = Array.from(new Set(pairMap[currency] || [])).slice(0,3);
+    if (!events.length || !symbols.length) {
+      res.writeHead(200);
+      res.end(JSON.stringify({status:'no_history',currency,type,results:[],note:'No matching past release with an actual value is available in the retained economic calendar.'}));
+      return;
+    }
+    const results = [];
+    const formatUtc = date => date.toISOString().replace('T',' ').slice(0,19);
+    async function fetchHourlyReaction(symbol,event) {
+      const rawDate = String(event.date).includes('T') || /Z$|[+-]\d\d:\d\d$/.test(String(event.date))
+        ? String(event.date) : String(event.date).replace(' ','T') + 'Z';
+      const releasedAt = new Date(rawDate);
+      if (!Number.isFinite(releasedAt.getTime())) throw new Error('Unparseable release timestamp.');
+      const from = new Date(releasedAt.getTime() - 2*60*60*1000);
+      const to = new Date(releasedAt.getTime() + 30*60*60*1000);
+      const url = new URL('https://api.twelvedata.com/time_series');
+      url.searchParams.set('symbol',symbol);
+      url.searchParams.set('interval','1h');
+      url.searchParams.set('start_date',formatUtc(from));
+      url.searchParams.set('end_date',formatUtc(to));
+      url.searchParams.set('timezone','UTC');
+      url.searchParams.set('outputsize','40');
+      url.searchParams.set('apikey',key);
+      const response = await fetch(url.toString());
+      if (!response.ok) throw new Error('Twelve Data HTTP '+response.status);
+      const json = await response.json();
+      if (json.status === 'error' || !Array.isArray(json.values)) throw new Error(json.message || 'Intraday candles not returned.');
+      const candles = json.values.map(row => ({
+        time: Date.parse(String(row.datetime).replace(' ','T')+'Z'),
+        close: Number(row.close)
+      })).filter(row => Number.isFinite(row.time) && Number.isFinite(row.close)).sort((a,b)=>a.time-b.time);
+      const before = candles.filter(row=>row.time<=releasedAt.getTime()).slice(-1)[0];
+      const oneHour = candles.find(row=>row.time>=releasedAt.getTime()+60*60*1000);
+      const oneDay = candles.find(row=>row.time>=releasedAt.getTime()+24*60*60*1000);
+      if (!before || !oneHour || !oneDay) throw new Error('Required before / +1h / +24h candles are not available for this release.');
+      const pip = /JPY/.test(symbol) ? 0.01 : 0.0001;
+      return {
+        symbol, event: event.event, releaseDate: event.date,
+        releaseActual: event.actual, releaseForecast: event.estimate ?? event.forecast ?? null,
+        baseline: before.close, after1h: oneHour.close, after24h: oneDay.close,
+        change1h: oneHour.close-before.close, change24h: oneDay.close-before.close,
+        pips1h: (oneHour.close-before.close)/pip, pips24h: (oneDay.close-before.close)/pip,
+        percent1h: (oneHour.close/before.close-1)*100, percent24h:(oneDay.close/before.close-1)*100
+      };
+    }
+    for (const event of events) {
+      for (const symbol of symbols) {
+        try { results.push(await fetchHourlyReaction(symbol,event)); }
+        catch (error) { results.push({symbol,event:event.event,releaseDate:event.date,error:String(error.message||error)}); }
+      }
+    }
+    res.writeHead(200);
+    res.end(JSON.stringify({
+      status:results.some(item=>!item.error)?(results.some(item=>item.error)?'partial':'live'):'error',
+      currency,type,results,source:'Twelve Data hourly time-series; event calendar: FMP',
+      note:'Price moves are observed changes from the last hourly close at/before the event to the first available closes at/after +1h and +24h. They are not causal attribution.'
+    }));
+  } else if (pathname.startsWith('/api/central-bank')) {
     // /api/central-bank?currency=USD
-    const parsed = new URL(req.url, `http://${req.headers.host}`);
+    const parsed = requestUrl;
     const currency = parsed.searchParams.get('currency');
     const analysis = data.centralBankAnalysis ? data.centralBankAnalysis[currency] : null;
 
@@ -1071,6 +1290,6 @@ const server = http.createServer((req, res) => {
   }
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log('Ultimate G10 Macro Dashboard API running on port ' + PORT);
 });

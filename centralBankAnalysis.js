@@ -140,13 +140,16 @@ async function summarizeWithGemini(bankName, currency, statement, attempt = 0) {
 
 The text below was scraped from a web page, so it may include menu or footer text; ignore that and analyze only the statement itself. If the statement text itself is genuinely incomplete, say so plainly rather than guessing.
 
-Using ONLY the information in this statement — do not invent facts, numbers, or votes not present in the text — produce a JSON object with this exact shape. Keep every field concise (1-2 short sentences max, never more):
+Using ONLY the information in this statement — do not invent facts, numbers, or votes not present in the text — produce a JSON object with this exact shape. Keep every field concise (1-2 short sentences max, never more). Classify policy bias from the stated policy reaction function and decision/language, not merely because inflation or growth is high or low. If the statement is ambiguous or the text is not a monetary-policy statement, set policy_bias, bias_score and bias_reason to null:
 
 {
   "the_read": "2-3 sentence plain-English summary of the policy decision and its significance",
   "what_changed": "1-2 sentences on what changed since the prior statement, if the text indicates this; otherwise null",
   "vote_split": "e.g. '7-2' if stated in the text, otherwise null",
   "conviction": "High|Medium|Low based on how decisive/hawkish-or-dovish the language is",
+  "policy_bias": "Hawkish|Dovish|Neutral|Mixed|null based only on the latest statement",
+  "bias_score": "integer -2, -1, 0, 1, 2, or null; +2 very hawkish, +1 mildly hawkish, 0 neutral, -1 mildly dovish, -2 very dovish. Use null if the statement does not support a clear classification",
+  "bias_reason": "one concise sentence citing the actual policy language; null if unavailable",
   "views": {
     "inflation": "1-2 sentence summary of what the statement says about inflation, or null if not mentioned",
     "growth": "1-2 sentence summary of what the statement says about growth, or null",

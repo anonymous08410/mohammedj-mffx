@@ -1,398 +1,142 @@
-# 🌍 Macro Fundamentals Dashboard
+# G10 Macro Intelligence Dashboard
 
-A **completely free**, open-source platform for real-time macroeconomic data aggregation. Track G10 central bank rates, inflation, yield curves, FX pairs, commodities, and economic calendar events — all in one dashboard.
+A source-aware research terminal for the ten major G10 currencies. The redesigned interface uses nine workspaces: Dashboard, Inflation, Labour, Growth & PMI, Rates & Yields, FX & Positioning, Economic Calendar, News, and Data Quality.
 
-**No subscriptions. No data limits. 100% free.**
+## Data integrity policy
 
-## Features
+A numeric value is shown as **LIVE** only when the backend has a dated observation and provider metadata for that exact indicator. Values without a verified source are withheld and appear as unavailable. A successful refresh attempt is not proof that every series updated.
 
-✅ **Real-time G10 Data**
-- Central bank policy rates (Fed, ECB, BoE, BoJ, RBNZ, Norges, SNB, BOC)
-- CPI/HICP inflation rates
-- Yield curves (2Y, 5Y, 10Y)
+Each observation keeps its reference period separate from the time it was retrieved. Missing observations, delayed releases, provider errors and optional integrations are surfaced in Data Quality rather than replaced with seeded sample values.
 
-✅ **FX Market**
-- 10+ major pairs (EUR/USD, GBP/USD, USD/JPY, AUD/USD, etc.)
-- Live rates and daily changes
+## Automated feeds
 
-✅ **Commodities**
-- Oil (Brent, WTI), Gold, Silver, Copper, Natural Gas
+| Dataset | Provider | Scope and definition | Refresh check |
+|---|---|---|---|
+| Main policy rates | BIS Central Bank Policy Rates | 10 G10 economies; BIS-selected main policy instrument | Core refresh cycle |
+| Headline inflation | OECD national CPI; OECD/Eurostat HICP | 10 G10 economies; euro area uses HICP; Australia/New Zealand quarterly | Core refresh cycle |
+| Unemployment | OECD harmonised monthly unemployment | 10 G10 economies; age 15+, both sexes, seasonally adjusted | Core refresh cycle |
+| Real GDP growth | OECD Quarterly National Accounts | 10 G10 economies; real GDP year-over-year (GY) | Core refresh cycle |
+| 10-year nominal yields | OECD Financial Market | 10 G10 economies; monthly average government-bond yield | Core refresh cycle |
+| Employment rate | OECD employment-population rate | 10 G10 economies; quarterly, ages 15–64, seasonally adjusted | Every 6 hours |
+| Labour-force participation | OECD labour force participation | 10 G10 economies; quarterly source series | Every 6 hours |
+| U.S. labour releases | U.S. Bureau of Labor Statistics | CPS unemployment/participation/employment-population ratio; establishment payrolls, hourly earnings, weekly hours and JOLTS openings/hires/quits/layoffs | Twice daily |
+| U.S. PCE and Core PCE | BEA series via FRED | Headline and core PCE, monthly change and year-over-year change derived from index levels | Hourly |
+| U.S. Treasury and TIPS | U.S. Treasury/FRED | 2Y, 10Y and 30Y nominal yields; 5Y and 10Y real yields; 5Y and 10Y breakeven inflation | Hourly |
+| U.S. jobless claims | BLS series via FRED | Initial and continuing claims | Hourly |
+| Currency-futures positioning | CFTC TFF and Legacy COT | Leveraged funds, asset managers, dealers, commercial, non-commercial and non-reportable net positioning; futures-only reports | Every 6 hours |
+| Market quotes | Twelve Data | Configured G10 FX pairs, gold, WTI, DXY, VIX and S&P 500 symbols where supported by the account | Every 15 minutes |
+| Economic calendar | Financial Modeling Prep | Actual, estimate/forecast, previous, impact and UTC release time; 60 days of past and 30 days forward | Hourly |
+| Forex news | Finnhub | Forex-category headlines, publisher link, publication timestamp; event time is not inferred | Every 15 minutes |
+| ECB reference FX rates | Frankfurter / ECB | Daily reference rates; not intraday spot quotes | Core refresh cycle |
+| Central-bank statements | Official RSS/web pages plus Gemini summary | Source-linked statement analysis for banks with configured feeds | Daily |
 
-✅ **Economic Calendar**
-- Scheduled releases with forecasts vs. actuals
-- Importance flags (High/Medium/Low)
-- 50+ upcoming events
+The backend checks for new source data on these schedules. The schedules do **not** make monthly or quarterly economic releases real-time. CPI remains monthly even though the backend checks the source periodically.
 
-✅ **News Feed**
-- Filtered macro headlines
-- Multiple sources aggregated
-- Auto-updated every 30 minutes
+## Important coverage limits
 
-✅ **Interactive Charts**
-- Real-time Recharts (line, bar, pie)
-- Policy rates vs. inflation comparison
-- Historical trends
+These limitations are deliberate. The dashboard does not fill missing indicators with estimates or another country's values.
 
-✅ **Institutional Design**
-- Bloomberg-terminal-inspired dark theme
-- Mobile responsive
-- Fast performance
+- **ADP employment:** Not connected. ADP is a separate private-sector report and is not inferred from BLS nonfarm payrolls.
+- **2-year sovereign yields outside the U.S.:** No validated common feed is configured yet. G10 2Y cells remain unavailable where an official observation is not connected.
+- **10-year G10 yields:** OECD monthly nominal observations are available; they are not intraday yields.
+- **Real yields and breakevens:** Automation covers U.S. TIPS/breakeven series only, not all G10 economies.
+- **PCE:** U.S.-specific. Other economies continue to use their official CPI/HICP measures.
+- **Core CPI, PPI, wage growth and PMI outside configured U.S. series:** Remain unavailable until a verified country-specific source is connected.
+- **Policy-rate expectations:** Market-implied 3M/6M/12M probabilities are not published until a validated futures/OIS pricing source is connected. BIS current policy rates are not forward-rate expectations.
+- **Central-bank meetings and votes:** Upcoming meetings/voting splits are shown only when a source-backed calendar/statement observation exists. RSS coverage is incomplete for some central banks.
+- **Market instruments:** Twelve Data coverage depends on symbols and plan enabled by the API account. Unsupported symbols remain unavailable.
+- **Historical event reactions:** Loaded on demand from stored past calendar releases and Twelve Data hourly candles. Availability depends on the account's intraday-history plan. Observed post-release changes are not proof of causation.
+- **News event time:** Finnhub publication timestamps are displayed separately. If a source does not provide an independently established event time, the UI says so rather than treating publication time as event time.
+- **Correlations:** Intermarket explanations describe common macro channels; they are not represented as fixed or causal correlations unless a measured time-series correlation is implemented.
 
----
+## Main features
 
-## Tech Stack
+- Nine streamlined workspaces with a dark research-terminal layout and cleaner indicator popups.
+- Daily macro briefing and G10 snapshot using verified observations.
+- Indicator popups with definitions, potential drivers of increases/decreases, economic and FX context, actual-versus-forecast comparison where the same release is available, source metadata and actual historical source observations.
+- Historical chart ranges: 1M, 3M, 6M, 1Y, 5Y and maximum available history.
+- Policy-rate comparison and policy-rate differentials across G10 currencies. Other indicator popups do not add a G10 side-by-side comparison.
+- U.S. Treasury, TIPS real-yield and breakeven monitor.
+- Labour-market panel showing the native frequency and units of each source series.
+- FX watchlist stored in the current browser.
+- CFTC Legacy and TFF positioning with weekly changes and 52-week positioning-range calculations.
+- Economic calendar with impact/currency filters and selectable timezone (IST default).
+- News with publication time separated from event time.
+- Data Quality audit with feed status, source coverage, observation period and retrieval timestamps.
 
-| Component | Technology |
-|-----------|------------|
-| Backend | Node.js + Express + SQLite |
-| Frontend | React 18 + Vite + Recharts |
-| Data Sources | FRED API, Yahoo Finance, NewsAPI (all free) |
-| Hosting | Netlify (frontend) + Railway (backend) |
-| Update Frequency | Every 30 minutes |
+## Architecture
 
----
+- Frontend: \`index.html\`, \`dashboardApp.js\`, \`dashboardEnhancements.css\`.
+- Backend: Node.js HTTP server in \`server.js\`.
+- BIS/OECD data: \`macroDataProviders.js\`.
+- BLS/FRED/CFTC/market/calendar/news data: \`extendedDataProviders.js\`.
+- Scheduled refresh and snapshots: \`dataFetcher.js\`.
+- Provenance-safe data merge and legacy renderer compatibility: \`dataQuality.js\`.
+- Central-bank statement summaries: \`centralBankAnalysis.js\`.
+- Offline mocked tests: \`test-data-pipeline.js\`.
+- CI: \`.github/workflows/data-pipeline-tests.yml\`.
 
-## Quick Start
+## Setup
 
-### 1. Prerequisites
+Requirements: Node.js 18 or later.
 
-```bash
-Node.js 16+ (https://nodejs.org)
-Git
-```
-
-### 2. Clone & Install
-
-```bash
-git clone https://github.com/yourusername/macro-fundamentals.git
-cd macro-fundamentals
+\`\`\`bash
+git clone https://github.com/anonymous08410/mohammedj-mffx.git
+cd mohammedj-mffx
 npm install
-```
-
-### 3. Get Free API Keys
-
-1. **FRED API** (US Macro Data)
-   - Go to https://fredaccount.stlouisfed.org/login
-   - Create account → Get API key
-
-2. **NewsAPI** (Macro Headlines)
-   - Go to https://newsapi.org
-   - Sign up → Get free tier key
-
-### 4. Setup Environment
-
-Create `.env` in project root:
-
-```env
-PORT=5000
-FRED_API_KEY=your_fred_key
-NEWS_API_KEY=your_newsapi_key
-```
-
-### 5. Run Locally
-
-```bash
-# Terminal 1: Start backend
-npm run dev
-
-# Terminal 2: Start frontend (cd src && npm start)
+cp .env.example .env
+npm test
 npm start
-```
+\`\`\`
 
-Open http://localhost:3000 in your browser.
+The backend listens on \`PORT\` (default \`5000\`). For local frontend testing, set \`MACRO_API_BASE\` before serving the static page or change the API base constant in \`dashboardApp.js\`.
 
----
+## Environment variables
 
-## Deployment (Free Tier)
+| Variable | Required for | Notes |
+|---|---|---|
+| \`PORT\` | Hosted backend | Usually supplied by the host |
+| \`FRED_API_KEY\` | U.S. PCE, Treasury/TIPS and jobless claims | Required for FRED requests |
+| \`BLS_API_KEY\` | Higher-limit BLS requests | Optional; registered BLS v2. Without it, public v1 is used with lower daily/series limits |
+| \`TWELVEDATA_API_KEY\` | FX/asset quotes and hourly event reactions | Required for market quotes and intraday history |
+| \`FMP_API_KEY\` | Economic calendar | Calendar access depends on the FMP plan |
+| \`FINNHUB_API_KEY\` | Forex news | News access depends on the Finnhub plan |
+| \`GEMINI_API_KEY\` | AI-written central-bank statement summaries | Optional; only source-fetched official text is summarized |
+| \`DATA_SNAPSHOT_DIR\` | Persistent daily snapshots | Optional path override |
 
-### Deploy Backend to Railway (2 minutes)
+BIS, OECD, Frankfurter and the public CFTC Socrata endpoints do not require private API keys. Do not commit real credentials to the repository.
 
-1. Go to https://railway.app
-2. Sign in with GitHub
-3. Import your repository
-4. Set environment variables (FRED_API_KEY, NEWS_API_KEY)
-5. Deploy automatically
+## API endpoints
 
-**You get a public URL:** `https://your-app-xxxx.railway.app`
+- \`GET /api/dashboard\` — current data, source metadata and feed health.
+- \`GET /api/health\` — core and extended refresh status.
+- \`GET /api/currency/:code\` — one G10 currency record.
+- \`GET /api/indicator?type=cpi_yoy&currency=USD&months=12\` — source metadata, current observation, release comparison and selected historical series. Available history range is capped at 240 months.
+- \`GET /api/central-bank?currency=USD\` — available source-linked central-bank statement analysis.
+- \`GET /api/event-reactions?type=cpi_yoy&currency=USD\` — on-demand 1-hour/24-hour post-release changes when the calendar archive and Twelve Data intraday history are available.
 
-### Deploy Frontend to Netlify (2 minutes)
+## Testing and verification
 
-1. Go to https://netlify.com
-2. Sign in with GitHub
-3. Import your repository
-4. Build command: `npm run build`
-5. Publish directory: `dist`
-6. Set env var: `REACT_APP_API_URL=https://your-railway-url`
-7. Deploy
+\`npm test\` runs offline mocked-provider tests. The tests validate parsing, currency coverage, added employment-rate/CPS series, COT fields, provenance metadata and stale-feed handling. They do not prove that third-party APIs are currently available or that optional credentials have been configured.
 
-**Your site is live at:** `https://your-app-name.netlify.app`
+After backend setup, check \`/api/health\`, \`/api/dashboard\` and the dashboard's **Data Quality** workspace. A successful HTTP response does not mean all integrations are configured. Confirm every desired feed's status and observation period.
 
-> **See [DEPLOYMENT.md](./DEPLOYMENT.md) for detailed step-by-step guide**
+## Sources
 
----
+- [BIS — Central bank policy rates](https://data.bis.org/topics/CBPOL)
+- [OECD Data Explorer](https://data-explorer.oecd.org/)
+- [U.S. Bureau of Labor Statistics API](https://www.bls.gov/developers/)
+- [FRED API](https://fred.stlouisfed.org/docs/api/fred/)
+- [CFTC Commitments of Traders](https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm)
+- [Frankfurter API](https://www.frankfurter.app/docs/)
+- [Twelve Data](https://twelvedata.com/docs)
+- [FMP Economic Calendar](https://site.financialmodelingprep.com/developer/docs/stable/economics-calendar)
+- [Finnhub Forex News](https://finnhub.io/docs/api/market-news)
 
-## Project Structure
+## Important notice
 
-```
-macro-fundamentals/
-├── server.js                 # Express API server
-├── package.json              # Backend dependencies
-├── scripts/
-│   └── fetchData.js          # Data fetching logic
-├── src/
-│   ├── Dashboard.jsx         # Main dashboard (tabs, charts)
-│   ├── Dashboard.css         # Dashboard styling
-│   ├── App.jsx               # App wrapper
-│   ├── App.css               # App styles
-│   ├── main.jsx              # React entry point
-│   └── index.css             # Global styles
-├── index.html                # HTML template
-├── vite.config.js            # Vite configuration
-├── macro.db                  # SQLite database (auto-created)
-├── .env.example              # Environment template
-├── .gitignore
-├── DEPLOYMENT.md             # Detailed deployment guide
-└── README.md                 # This file
-```
-
----
-
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/dashboard` | GET | All data (rates, inflation, yields, FX, commodities) |
-| `/api/fx-pairs` | GET | FX pairs only |
-| `/api/commodities` | GET | Commodities only |
-| `/api/yields` | GET | Yield curves by country/tenor |
-| `/api/calendar` | GET | Economic calendar (50 upcoming events) |
-| `/api/news` | GET | News feed (filtered by category) |
-| `/api/health` | GET | Server health check |
-| `/api/refresh` | POST | Trigger manual data refresh |
-
-**Example:**
-
-```bash
-curl http://localhost:5000/api/dashboard
-```
-
-Response:
-```json
-{
-  "rates": [
-    { "country": "US", "rate": 3.75, "updated_at": "2026-06-18T12:00:00Z" },
-    { "country": "EUR", "rate": 2.25, "updated_at": "2026-06-18T12:00:00Z" },
-    ...
-  ],
-  "inflation": [...],
-  "fxPairs": [...],
-  ...
-}
-```
-
----
-
-## Customization
-
-### Change Update Frequency
-
-Edit `server.js`:
-
-```javascript
-// Default: every 30 minutes
-cron.schedule('*/30 * * * *', async () => {
-  // For every 15 min: '*/15 * * * *'
-  // For every hour: '0 * * * *'
-  await fetchAllData(db);
-});
-```
-
-### Add More Countries
-
-Edit `scripts/fetchData.js`:
-
-```javascript
-async function fetchCentralBankRates() {
-  const rates = [
-    { country: 'US', rate: 3.75 },
-    { country: 'EUR', rate: 2.25 },
-    { country: 'Chile', rate: 11.25 },  // Add here
-    ...
-  ];
-}
-```
-
-### Change Theme Colors
-
-Edit `src/Dashboard.css` (CSS custom properties):
-
-```css
-:root {
-  --bg-dark: #0f1419;          /* Background */
-  --accent-blue: #3b82f6;      /* Primary accent */
-  --accent-green: #10b981;     /* Up/positive */
-  --accent-red: #ef4444;       /* Down/negative */
-  --accent-amber: #f59e0b;     /* Neutral */
-}
-```
-
----
-
-## Data Sources (All Free)
-
-| Source | Data | Rate Limit | Notes |
-|--------|------|-----------|-------|
-| **FRED** | US macro (CPI, employment, rates) | 120/min | St. Louis Fed official data |
-| **Yahoo Finance** | FX, commodities, yields | Unlimited | No key required; scraped |
-| **NewsAPI** | Headlines, news aggregation | 100/day | Free tier sufficient |
-| **Trading Economics** | Calendar, forecasts | Scrapable | Free tier |
-| **Central Banks** | Official statements | Manual | Direct from ECB, Fed, BoE, BoJ, etc. |
-
-**Update Schedule:**
-- Rates: Daily (Central bank websites)
-- Inflation: Monthly (FRED, official releases)
-- FX: Every 30 minutes (Yahoo Finance)
-- News: Every 30 minutes (NewsAPI)
-- Calendar: Real-time (Trading Economics scrape)
-
----
-
-## Performance
-
-- **Dashboard Load:** ~1-2 seconds
-- **Data Refresh:** Every 30 minutes (background job)
-- **Database Size:** ~5-10MB (SQLite)
-- **Free Tier Limits:** Not exceeded (Railway $5/mo + Netlify free tier)
-
----
-
-## Troubleshooting
-
-### Issue: "Failed to load data"
-
-**Solution:**
-1. Check backend is running: `http://localhost:5000/api/health`
-2. Verify `.env` file has FRED_API_KEY
-3. Check browser console for CORS errors
-4. Wait 30 seconds for first data fetch
-
-### Issue: Frontend shows outdated data
-
-**Solution:**
-1. Backend update runs every 30 minutes automatically
-2. Force refresh: POST to `/api/refresh` endpoint
-3. Check server logs for fetch errors
-
-### Issue: Railway deployment fails
-
-**Solution:**
-1. Ensure Node.js version set to 16+ in Railway dashboard
-2. Check environment variables are set
-3. View deployment logs in Railway console
-4. Ensure GitHub repo is public
-
-### Issue: Netlify build fails
-
-**Solution:**
-1. Verify `REACT_APP_API_URL` is set in Netlify env vars
-2. Check build logs: Netlify Dashboard → Deploys → Build log
-3. Clear cache & redeploy
-4. Ensure React build succeeds locally first
-
----
-
-## Performance Monitoring
-
-Check backend health:
-
-```bash
-curl https://your-api-url/api/health
-```
-
-Response:
-```json
-{
-  "status": "ok",
-  "timestamp": "2026-06-18T15:30:00Z"
-}
-```
-
-Trigger manual data refresh:
-
-```bash
-curl -X POST https://your-api-url/api/refresh
-```
-
----
-
-## Contributing
-
-Found a bug? Want to add features?
-
-1. Fork the repo
-2. Create a branch: `git checkout -b feature/my-feature`
-3. Commit: `git commit -m "Add my feature"`
-4. Push: `git push origin feature/my-feature`
-5. Open a Pull Request
-
-**Ideas for contributions:**
-- Add more countries (G20, EM economies)
-- Implement real-time WebSocket updates
-- Add CoT positioning data
-- Build mobile app (React Native)
-- Create API wrapper library
-- Add sentiment index (VIX, fear gauge)
-
----
+This is a macro research dashboard, not a real-time execution platform and not investment advice. Data can be delayed, revised or unavailable due to provider schedules, plan restrictions and outages. Always verify material observations against their linked primary source.
 
 ## License
 
-MIT License — Use, modify, distribute freely.
-
----
-
-## Roadmap
-
-- [ ] Real-time WebSocket updates (vs. 30-min polling)
-- [ ] User authentication & saved searches
-- [ ] Custom alerts (email, Telegram, Discord)
-- [ ] CoT positioning reports
-- [ ] EM & emerging market data
-- [ ] Mobile app (iOS/Android)
-- [ ] Advanced charting (TradingView Lightweight Charts)
-- [ ] Data export (CSV, Excel, PDF)
-
----
-
-## Support
-
-**Questions?**
-- Check [DEPLOYMENT.md](./DEPLOYMENT.md) for detailed deployment help
-- Review `server.js` and `src/Dashboard.jsx` for code structure
-- Check browser console (F12) for frontend errors
-- View backend logs with `npm run dev`
-
-**Want to report a bug?**
-- Open an issue with:
-  1. What you were doing
-  2. What happened
-  3. What you expected
-  4. Logs/screenshots
-
----
-
-## Author
-
-Built by traders, for traders. 100% free, no paywalls, no tracking.
-
-**Happy analyzing!** 📊📈
-
----
-
-## Disclaimer
-
-This dashboard aggregates **public, free data sources**. Data is provided as-is for informational purposes only. Not investment advice. Always verify critical data directly with official sources (Fed, ECB, etc.) before making trading decisions.
-
----
-
-**Deploy Now:** [Netlify](https://netlify.com) + [Railway](https://railway.app) — both have free tiers. You'll be live in <10 minutes.
+MIT License.
