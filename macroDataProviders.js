@@ -147,21 +147,40 @@ function parseCsv(text) {
 }
 
 async function fetchText(url, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'Accept': 'text/csv, text/plain;q=0.9, */*;q=0.8',
-        'User-Agent': 'G10-Macro-Dashboard/2.0'
+  const maxAttempts = 3;
+  let lastError;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs || 25000);
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: {
+          'Accept': 'text/csv, text/plain;q=0.9, */*;q=0.8',
+          'User-Agent': 'G10-Macro-Dashboard/2.0'
+        }
+      });
+      if (!response.ok) {
+        const error = new Error('HTTP ' + response.status + ' from ' + new URL(url).hostname);
+        error.status = response.status;
+        throw error;
       }
-    });
-    if (!response.ok) throw new Error('HTTP ' + response.status + ' from ' + new URL(url).hostname);
-    return await response.text();
-  } finally {
-    clearTimeout(timer);
+      return await response.text();
+    } catch (error) {
+      lastError = error;
+      const status = Number(error && error.status);
+      const retryable = status === 429 || status === 500 || status === 502 ||
+        status === 503 || status === 504 || error.name === 'AbortError';
+      if (!retryable || attempt === maxAttempts) throw error;
+      // OECD and other public statistical APIs occasionally return transient
+      // gateway errors. Retry only transient failures, with bounded backoff;
+      // never turn a persistent outage into stale or fabricated observations.
+      await new Promise(resolve => setTimeout(resolve, 300 * (2 ** (attempt - 1))));
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw lastError || new Error('Public statistical data request failed.');
 }
 
 async function fetchJson(url, timeoutMs) {
