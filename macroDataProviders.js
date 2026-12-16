@@ -593,37 +593,27 @@ async function fetchNorwayCpi() {
     String(groupLabels[code] || '').trim().toLowerCase() === 'total');
   if (!group) throw new Error('Statistics Norway CPI all-items category was not found.');
   const contentsEntries = ssbCategoryEntries(metadata.dimension[contentsId]);
-  const indexSeries = contentsEntries.find(([code]) => code === 'KpiIndMnd');
-  if (!indexSeries) throw new Error('Statistics Norway CPI monthly index series was not found.');
+  // Use SSB's published 12-month percentage change directly rather than
+  // reconstructing it from rounded index levels.
+  const yoySeries = contentsEntries.find(([code]) => code === 'Tolvmanedersendring');
+  if (!yoySeries) throw new Error('Statistics Norway published CPI 12-month change series was not found.');
   const params = new URLSearchParams({
     lang:'en',
     ['valueCodes[' + timeId + ']']:'from(' + (new Date().getUTCFullYear() - 5) + 'M01)',
     ['valueCodes[' + groupId + ']']:group[0],
-    ['valueCodes[' + contentsId + ']']:indexSeries[0],
+    ['valueCodes[' + contentsId + ']']:yoySeries[0],
     outputFormat:'json-stat2'
   });
   const dataset = await fetchJson(SSB_API + table + '/data?' + params.toString());
-  const indices = parseSsbIndexSeries(dataset, {[groupId]:group[0],[contentsId]:indexSeries[0]});
-  const byPeriod = new Map(indices.map(row => [row.period,row.value]));
-  const history = [];
-  for (const row of indices) {
-    const date = parsePeriodDate(row.period);
-    if (!date) continue;
-    const priorPeriod = new Date(Date.UTC(date.getUTCFullYear() - 1,date.getUTCMonth(),1))
-      .toISOString().slice(0,7);
-    const prior = byPeriod.get(priorPeriod);
-    if (Number.isFinite(prior) && prior !== 0) {
-      history.push({period:row.period,value:(row.value / prior - 1) * 100});
-    }
-  }
-  if (!history.length) throw new Error('Statistics Norway CPI series has no year-over-year comparison observations.');
+  const history = parseSsbIndexSeries(dataset, {[groupId]:group[0],[contentsId]:yoySeries[0]});
+  if (!history.length) throw new Error('Statistics Norway CPI 12-month change series has no observations.');
   const latest = history[history.length - 1];
   if (ageDays(latest.period) > 120) throw new Error('Statistics Norway CPI latest observation is too old.');
   return {
     value:latest.value,period:latest.period,frequency:'Monthly',
     source:'Statistics Norway (SSB), Consumer Price Index, all items',
     sourceUrl:'https://www.ssb.no/en/statbank/table/14700',
-    definition:'National all-items CPI, year-over-year change calculated from the published monthly index levels; not HICP.',
+    definition:'National all-items CPI, SSB-published 12-month percentage change; not HICP.',
     unit:'%',history
   };
 }
