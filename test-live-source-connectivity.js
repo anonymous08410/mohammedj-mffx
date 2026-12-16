@@ -33,14 +33,14 @@ async function probe(name, action) {
       durationMs: Date.now() - started
     };
     process.stdout.write(JSON.stringify(report) + '\n');
-    return currencies.length > 0;
+    return report.status;
   } catch (error) {
     process.stdout.write(JSON.stringify({
       feed: name, status: 'error',
       error: String(error && error.message || error).slice(0, 500),
       durationMs: Date.now() - started
     }) + '\n');
-    return false;
+    return 'error';
   }
 }
 
@@ -138,13 +138,20 @@ async function rawProbe(name, url) {
   // Provider checks are independent; run concurrently to keep CI duration
   // bounded by the slowest adapter rather than the sum of all four adapters.
   const results = await Promise.all(checks.map(([name, action]) => probe(name, action)));
-  const available = results.filter(Boolean).length;
+  const healthy = results.filter(status => status === 'ok').length;
+  const partial = results.filter(status => status === 'partial').length;
+  const emptyOrError = results.length - healthy - partial;
+  const summaryStatus = healthy === checks.length ? 'healthy' :
+    (healthy + partial > 0 ? 'degraded' : 'unavailable');
   process.stdout.write(JSON.stringify({
     summary: 'Live source connectivity probe complete',
-    feedsWithObservations: available,
+    status: summaryStatus,
+    feedsHealthy: healthy,
+    feedsPartial: partial,
+    feedsEmptyOrError: emptyOrError,
     feedsChecked: checks.length
   }) + '\n');
-  // Diagnostics should report outages without making routine CI flaky.
+  // Live outages are reported distinctly without making routine CI flaky.
 })().catch(error => {
   process.stderr.write(String(error && error.stack || error) + '\n');
   process.exitCode = 1;
