@@ -110,7 +110,7 @@ global.fetch = async function (url, options) {
           return [d.getUTCFullYear()+'M'+String(d.getUTCMonth()+1).padStart(2,'0'),i];
         }))}}
       },
-      value:Array.from({length:13},(_,i)=>i===12?103.2:100+i*0.25)
+      value:Array.from({length:13},(_,i)=>2.8+i*(0.4/12))
     }));
   }
   if (String(url).includes('ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/')) {
