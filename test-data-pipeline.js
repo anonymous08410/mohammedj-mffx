@@ -91,7 +91,7 @@ global.fetch = async function (url, options) {
       size:[1,1,13],
       dimension:{
         VareTjenesteGrp:{category:{index:{'00':0},label:{'00':'Total'}}},
-        ContentsCode:{category:{index:{KpiIndMnd:0},label:{KpiIndMnd:'Consumer Price Index'}}},
+        ContentsCode:{category:{index:{Tolvmanedersendring:0},label:{Tolvmanedersendring:'12-month change'}}},
         Tid:{category:{index:Object.fromEntries(Array.from({length:13},(_,i)=>{
           const d=new Date(Date.UTC(2025,10+i,1));
           return [d.getUTCFullYear()+'M'+String(d.getUTCMonth()+1).padStart(2,'0'),i];
@@ -104,7 +104,7 @@ global.fetch = async function (url, options) {
       id:['VareTjenesteGrp','ContentsCode','Tid'],size:[1,1,13],
       dimension:{
         VareTjenesteGrp:{category:{index:{'00':0}}},
-        ContentsCode:{category:{index:{KpiIndMnd:0}}},
+        ContentsCode:{category:{index:{Tolvmanedersendring:0}}},
         Tid:{category:{index:Object.fromEntries(Array.from({length:13},(_,i)=>{
           const d=new Date(Date.UTC(2025,10+i,1));
           return [d.getUTCFullYear()+'M'+String(d.getUTCMonth()+1).padStart(2,'0'),i];
@@ -438,7 +438,7 @@ async function main() {
   }
   assert.equal(fallbackCpi.NOK.source, 'Statistics Norway (SSB), Consumer Price Index, all items');
   assert.equal(fallbackCpi.NOK.period, '2026-11');
-  assert.ok(Math.abs(fallbackCpi.NOK.value - 3.2) < 1e-9, 'Norway national CPI should be calculated from the index levels');
+  assert.ok(Math.abs(fallbackCpi.NOK.value - 3.2) < 1e-9, 'Norway national CPI should use SSB-published 12-month change');
   assert.equal(fallbackCpi.status, 'partial');
   assert.equal(fallbackCpi.USD, undefined);
   for (const [currency, geo] of Object.entries({EUR:'EA21'})) {
