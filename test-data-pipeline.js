@@ -343,8 +343,13 @@ async function main() {
 
   const data = makeData();
   const healthy = await refreshLiveData(data);
-  assert.equal(healthy.status, 'healthy', 'all five primary data feeds should report healthy');
-  assert.equal(healthy.coreFeedsOk, 5);
+  // The reference date is 16 December 2026. Sweden's scheduled policy decision
+  // is due today, so its last-confirmed rate is deliberately marked stale and
+  // the policy-rate feed must not be reported as fully healthy.
+  assert.equal(healthy.status, 'partial', 'a policy rate due for review must keep overall health partial');
+  assert.equal(healthy.coreFeedsOk, 4);
+  assert.ok(healthy.feeds['Official G10 policy rates'].staleCurrencies.includes('SEK'),
+    'the SEK benchmark must be excluded when its scheduled decision date arrives');
   assert.ok(blsV1FallbackCalls >= 1, 'BLS should fall back to public v1 when the registered v2 daily quota is exhausted');
   assert.equal(Object.keys(data.g10Data).length, 10, 'SEK and NOK should be added');
   assert.equal(healthy.countryCoverage['Official G10 policy rates'].countriesUpdated, 10);
@@ -478,7 +483,7 @@ async function main() {
   failGDP = true;
   const partial = await refreshLiveData(data);
   assert.equal(partial.status, 'partial');
-  assert.equal(partial.coreFeedsOk, 4);
+  assert.equal(partial.coreFeedsOk, 3);
   // The verified Eurostat GDP dataset does not publish U.S. observations;
   // do not present an unsupported geography as a live fallback.
   assert.equal(data.indicatorMeta.USD.gdp_growth.status, 'stale');
