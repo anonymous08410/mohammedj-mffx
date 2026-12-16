@@ -67,13 +67,20 @@ async function inspectMetadata(name, url, kind) {
       const geo = payload.dimension && payload.dimension.geo && payload.dimension.geo.category || {};
       const geoIndex = geo.index || {};
       const geoCodes = Array.isArray(geoIndex) ? geoIndex : Object.keys(geoIndex).sort((a,b) => Number(geoIndex[a])-Number(geoIndex[b]));
+      const dimensions = payload.dimension || {};
       structure = {
         keys: Object.keys(payload || {}), id: payload.id,
         size: payload.size,
-        dimensionIds: Object.keys(payload.dimension || {}),
+        dimensionIds: Object.keys(dimensions),
         geoCount: geoCodes.length,
         geoCodes: geoCodes.slice(0, 100),
-        geoLabels: Object.fromEntries(geoCodes.slice(0, 100).map(code => [code, (geo.label || {})[code] || '']))
+        geoLabels: Object.fromEntries(geoCodes.slice(0, 100).map(code => [code, (geo.label || {})[code] || ''])),
+        categorySamples: Object.fromEntries(Object.entries(dimensions).map(([id, dimension]) => {
+          const category = dimension && dimension.category || {};
+          const index = category.index || {};
+          const codes = Array.isArray(index) ? index : Object.keys(index).sort((a,b) => Number(index[a])-Number(index[b]));
+          return [id, codes.slice(0, 45).map(code => ({code,label:(category.label || {})[code] || ''}))];
+        }))
       };
     }
     process.stdout.write(JSON.stringify({
